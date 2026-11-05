@@ -34,7 +34,7 @@ function project(files: Record<string, string>) {
 
     plugin.configResolved({ command: 'build', root: directory });
 
-    return (name: string) => plugin.transform(files[name], directory + '/' + name)?.code ?? files[name];
+    return (name: string) => plugin.transform.handler(files[name], directory + '/' + name)?.code ?? files[name];
 }
 
 

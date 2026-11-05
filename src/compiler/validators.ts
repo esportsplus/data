@@ -1,4 +1,4 @@
-import { ast, references } from '@esportsplus/typescript/compiler';
+import { ast, checker as checkers, references } from '@esportsplus/typescript/compiler';
 import { ts } from '@esportsplus/typescript';
 import { PACKAGE_NAME } from '../constants';
 import { resolveBrandedType } from './type-analyzer';
@@ -213,14 +213,15 @@ function registered(checker: ts.Checker, program: ts.Program, declarations: ts.N
             memberDeclaration = member?.declarations?.[0]?.resolve() as ts.Node | undefined,
             memberName = memberDeclaration && (memberDeclaration as { name?: ts.Node }).name;
 
-        if (!memberName) {
+        if (!member || !memberName) {
             continue;
         }
 
-        let groups = checker.getReferencedSymbolsForNode(memberName, memberName.getStart());
+        let files = program.getSourceFileNames().filter(file => !/\.d\.[cm]?ts$/.test(file)),
+            groups = checkers.batch(checker, 'getReferencesToSymbolInFile', files.map(file => [file, member] as [string, ts.Symbol]));
 
         for (let j = 0, m = groups.length; j < m; j++) {
-            let handles = groups[j].references;
+            let handles = groups[j];
 
             for (let k = 0, o = handles.length; k < o; k++) {
                 let node = handles[k].resolve() as ts.Node | undefined,

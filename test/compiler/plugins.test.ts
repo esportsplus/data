@@ -44,7 +44,7 @@ describe('Plugin Smoke Tests', () => {
             expect(result).toBeDefined();
             expect(typeof result.name).toBe('string');
             expect(result.enforce).toBe('pre');
-            expect(typeof result.transform).toBe('function');
+            expect(typeof result.transform.handler).toBe('function');
             expect(typeof result.configResolved).toBe('function');
             expect(typeof result.watchChange).toBe('function');
         });
