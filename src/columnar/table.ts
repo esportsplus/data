@@ -13,13 +13,14 @@
 // used as dictionaries get a column of keys and a column of values.
 
 import { INT64_MIN, INT64_OVERFLOW, MAX_DEPTH, TABLE } from '../sbc/constants';
-import { allocUnsafe, compile, TYPED_ARRAY_BPE, TYPED_ARRAY_CTORS, TYPED_ARRAY_IDS } from '../sbc/platform';
+import { allocUnsafe, compile, isBuffer, TYPED_ARRAY_BPE, TYPED_ARRAY_CTORS, typedArrayId } from '../sbc/platform';
 import { createTrie, findNode } from '../sbc/match';
 import { isPlain, unrepresentable } from '../sbc/values';
 import { recordPrototype } from '../sbc/shapes';
 import { VECTOR } from './bits';
 import { load, readSymbols, trainSymbols, writeSymbols } from './fsst';
 import { decodeNumbers, encodeNumbers } from './numbers';
+import { doubles, mark, release } from './pool';
 import { buildDictionary, decodeStrings, encodeStrings } from './strings';
 import { Reader, TRUNCATED, Writer } from './io';
 
@@ -31,8 +32,13 @@ type Bound = bigint | Date | number;
 
 type Filter = Record<string, Predicate>;
 
-// Decoded values of one node: doubles stay unboxed until a caller needs JS values.
+// Decoded values of one node: doubles stay unboxed until a caller needs JS values. They sit in a
+// pooled vector, which is longer than the values and only valid until it is released.
 type Decoded = Float64Array | unknown[];
+
+// The node tree of a message, kept because the next message usually has the same one. `segments` are
+// its bytes, cut so that each dictionary is a segment of its own: those change while the rest stays.
+type Layout = { root: Node; segments: Segment[] };
 
 type Node = {
     build: RowBuilder | null;
@@ -41,6 +47,7 @@ type Node = {
     cursor: number;
     dictionary: string[] | null;
     kind: number;
+    loose: LooseBuilder | null;
     name: string;
     // Encode: position of the next entry of `states`.
     slot: number;
@@ -53,17 +60,22 @@ type Node = {
     values: ArrayLike<unknown>;
 };
 
+type LooseBuilder = (count: number, columns: Decoded[], sparse: boolean) => Row[];
+
 type Predicate = Bound | boolean | string | { max?: Bound; min?: Bound };
 
 type Row = Record<string, unknown>;
 
-type RowBuilder = (count: number, columns: Decoded[]) => Row[];
+type RowBuilder = (count: number, columns: Decoded[], nodes: Node[]) => Row[];
 
 type ScanOptions = {
     limit?: number;
     select?: string[];
     where?: Filter;
 };
+
+// Null bytes: the dictionary differs in nearly every message and is read without comparing it.
+type Segment = { bytes: Uint8Array | null; misses: number; node: Node | null };
 
 type Table<T> = {
     bounds(name: keyof T & string): [number, number] | null;
@@ -95,11 +107,18 @@ const COMPRESSED = 0x40;
 
 const DICTIONARY = 0x80;
 
+const LAYOUT_SLOTS = 64;
+
+const LAYOUT_WAYS = 4;
+
 const LIST = 8;
 
 const MAP = 12;
 
 const MAX_CELLS = 2 ** 27;
+
+// Bytes of one node tree worth keeping.
+const MAX_LAYOUT = 2048;
 
 // Most values one table or column inside a message may hold. Messages can come from untrusted peers,
 // so this is lower than what `table.open` allows for stored data. Encoding respects it too.
@@ -140,7 +159,13 @@ let bigints = new BigInt64Array(1),
     builders = new Map<string, RowBuilder>(),
     // Values written so far, counted the way a reader charges them against `maxCells`.
     cells = 0,
-    gatherers = new WeakMap<ShapeNode, Map<string, Gatherer>>(),
+    // Set by `readValues`: the values are not in the raw form its caller asked for.
+    converted = false,
+    gatherers = new WeakMap<ShapeNode, { loops: Map<string, Gatherer>; names: string[] }>(),
+    layouts: Layout[][] = Array.from({ length: LAYOUT_SLOTS }, () => []),
+    looseBuilders = new Map<string, LooseBuilder>(),
+    // Set by `readValues`: some of the values are MISSING.
+    missing = false,
     shapes = createTrie(),
     stateScratch = new Float64Array(VECTOR),
     writer = new Writer(65536);
@@ -155,7 +180,7 @@ function corrupt(detail: string): never {
 
 
 function createNode(name: string, kind: number): Node {
-    return { build: null, children: [], cursor: 0, dictionary: null, kind, name, slot: 0, states: null, symbols: null, values: [] };
+    return { build: null, children: [], cursor: 0, dictionary: null, kind, loose: null, name, slot: 0, states: null, symbols: null, values: [] };
 }
 
 
@@ -178,12 +203,12 @@ function kindOf(value: unknown): number {
                 return DATE;
             }
 
-            if (value instanceof Uint8Array) {
+            if (value instanceof Uint8Array && !isBuffer(value)) {
                 return BYTES;
             }
 
             if (ArrayBuffer.isView(value)) {
-                return TYPED_ARRAY_IDS.has(value.constructor) ? TYPED : unrepresentable(value);
+                return typedArrayId(value) !== undefined ? TYPED : unrepresentable(value);
             }
 
             return isPlain(value as object) ? OBJECT : unrepresentable(value);
@@ -227,7 +252,7 @@ function buildNode(name: string, values: ArrayLike<unknown>, count: number, dept
 
     if (absent > 0) {
         let present = new Array(count - absent),
-            states = new Float64Array(count);
+            states = doubles(count);
 
         for (let i = 0, p = 0; i < count; i++) {
             let value = values[i];
@@ -240,6 +265,7 @@ function buildNode(name: string, values: ArrayLike<unknown>, count: number, dept
             }
             else {
                 present[p++] = value;
+                states[i] = 0;
             }
         }
 
@@ -262,16 +288,38 @@ function fill(node: Node, values: ArrayLike<unknown>, count: number, depth: numb
     switch (node.kind) {
         case BOOLEAN:
         case NUMBER:
-            node.values = values instanceof Float64Array ? values : Float64Array.from(values as ArrayLike<number>);
+            if (values instanceof Float64Array) {
+                node.values = values;
+            }
+            else {
+                let numbers = doubles(count);
+
+                for (let i = 0; i < count; i++) {
+                    numbers[i] = Number(values[i]);
+                }
+
+                node.values = numbers;
+            }
             break;
 
         case DATE:
-            node.values = values instanceof Float64Array ? values : Float64Array.from(values as ArrayLike<Date>, (value) => value.getTime());
+            if (values instanceof Float64Array) {
+                node.values = values;
+            }
+            else {
+                let times = doubles(count);
+
+                for (let i = 0; i < count; i++) {
+                    times[i] = (values[i] as Date).getTime();
+                }
+
+                node.values = times;
+            }
             break;
 
         case LIST: {
             let fixed = count >= MIN_TUPLES,
-                lengths = new Float64Array(count),
+                lengths = doubles(count),
                 total = 0;
 
             for (let i = 0; i < count; i++) {
@@ -326,7 +374,7 @@ function fill(node: Node, values: ArrayLike<unknown>, count: number, depth: numb
         }
 
         case STRING: {
-            let codes = new Float64Array(count),
+            let codes = doubles(count),
                 dictionary = buildDictionary(values as string[], count, codes);
 
             node.dictionary = dictionary;
@@ -347,7 +395,7 @@ function fill(node: Node, values: ArrayLike<unknown>, count: number, depth: numb
 // column per key.
 function fillMap(node: Node, values: ArrayLike<Row>, count: number, depth: number): void {
     let items: unknown[] = [],
-        lengths = new Float64Array(count),
+        lengths = doubles(count),
         names: string[] = [];
 
     for (let i = 0; i < count; i++) {
@@ -368,7 +416,7 @@ function fillMap(node: Node, values: ArrayLike<Row>, count: number, depth: numbe
 
 
 function fillUnion(node: Node, values: ArrayLike<unknown>, count: number, kinds: number, depth: number): Node {
-    let codes = new Float64Array(count),
+    let codes = doubles(count),
         groups: unknown[][] = [],
         slots: number[] = [];
 
@@ -443,23 +491,23 @@ function shred(rows: ArrayLike<Row>, count: number, root: boolean): { columns: C
     checkRow(rows[0]);
 
     let first = rows[0]!,
-        names = Object.keys(first).sort(),
         node = findNode(shapes, first);
 
     if (node) {
-        let signature = '';
+        let known = gatherers.get(node);
+
+        if (!known) {
+            gatherers.set(node, known = { loops: new Map<string, Gatherer>(), names: Object.keys(first).sort() });
+        }
+
+        let { loops, names } = known,
+            signature = '';
 
         for (let i = 0, n = names.length; i < n; i++) {
             signature += signatureOf(first[names[i]!]);
         }
 
-        let cached = gatherers.get(node);
-
-        if (!cached) {
-            gatherers.set(node, cached = new Map<string, Gatherer>());
-        }
-
-        let gather = cached.get(signature);
+        let gather = loops.get(signature);
 
         if (!gather) {
             let source = '';
@@ -469,12 +517,12 @@ function shred(rows: ArrayLike<Row>, count: number, root: boolean): { columns: C
             }
 
             gather = compile<Gatherer>([], `return function gather(rows,n,c,t,find,node){${names.map((_, i) => `let c${i}=c[${i}];`).join('')}for(let i=0,v;i<n;i++){let o=rows[i];if(o===null||typeof o!=='object'||find(t,o)!==node)return false;${source}}return true;}`, []) ?? (() => false);
-            cached.set(signature, gather);
+            loops.set(signature, gather);
         }
 
         let columns: Column[] = names.map((_, i) => ({
             kind: COLUMN_KINDS[signature[i]!] ?? 0,
-            values: signature[i] === 'o' || signature[i] === 's' ? new Array(count) : new Float64Array(count),
+            values: signature[i] === 'o' || signature[i] === 's' ? new Array(count) : doubles(count),
         }));
 
         if (gather(rows, count, columns.map((column) => column.values), shapes, findNode, node)) {
@@ -483,7 +531,8 @@ function shred(rows: ArrayLike<Row>, count: number, root: boolean): { columns: C
     }
 
     // Mixed key sets or types: take the union of keys and remember which rows lack which.
-    let present = 0,
+    let names: string[],
+        present = 0,
         seen = new Set<string>();
 
     for (let i = 0; i < count; i++) {
@@ -685,8 +734,9 @@ function writeValues(node: Node, count: number, out: Writer): void {
 
 // Split into halves so ids and counters in a BigInt column pack as well as plain integers.
 function writeBigints(values: ArrayLike<bigint>, start: number, count: number, out: Writer): void {
-    let high = new Float64Array(count),
-        low = new Float64Array(count);
+    let pooled = mark(),
+        high = doubles(count),
+        low = doubles(count);
 
     for (let i = 0; i < count; i++) {
         bigints[0] = values[start + i]!;
@@ -696,18 +746,20 @@ function writeBigints(values: ArrayLike<bigint>, start: number, count: number, o
 
     writeDoubles(high, 0, count, out);
     writeDoubles(low, 0, count, out);
+    release(pooled);
 }
 
 
 function writeBinary(node: Node, start: number, count: number, out: Writer): void {
-    let lengths = new Float64Array(count),
-        types = new Float64Array(count);
+    let pooled = mark(),
+        lengths = doubles(count),
+        types = doubles(count);
 
     for (let i = 0; i < count; i++) {
         let value = node.values[start + i] as ArrayBufferView;
 
         lengths[i] = value.byteLength;
-        types[i] = node.kind === TYPED ? TYPED_ARRAY_IDS.get(value.constructor)! : 0;
+        types[i] = node.kind === TYPED ? typedArrayId(value)! : 0;
     }
 
     if (node.kind === TYPED) {
@@ -715,6 +767,7 @@ function writeBinary(node: Node, start: number, count: number, out: Writer): voi
     }
 
     writeDoubles(lengths, 0, count, out);
+    release(pooled);
 
     for (let i = 0; i < count; i++) {
         let value = node.values[start + i] as ArrayBufferView;
@@ -727,18 +780,25 @@ function writeBinary(node: Node, start: number, count: number, out: Writer): voi
 // Writes a table for `rows`, without tag and length. The rows are read in full before anything is
 // written: a getter among them may encode something itself, which uses the same writer.
 function writeTable(rows: ArrayLike<unknown>, count: number, out: Writer): void {
-    let root = fill(createNode('', OBJECT), rows, count, 0);
+    let pooled = mark();
 
-    cells = 0;
-    out.pos = 0;
-    out.u8(VERSION);
-    out.uint(count);
-    writeTree(root, out);
+    try {
+        let root = fill(createNode('', OBJECT), rows, count, 0);
 
-    let vectors = Math.ceil(count / VECTOR);
+        cells = 0;
+        out.pos = 0;
+        out.u8(VERSION);
+        out.uint(count);
+        writeTree(root, out);
 
-    for (let c = 0, n = root.children.length; c < n; c++) {
-        writeColumn(root.children[c]!, count, vectors, out);
+        let vectors = Math.ceil(count / VECTOR);
+
+        for (let c = 0, n = root.children.length; c < n; c++) {
+            writeColumn(root.children[c]!, count, vectors, out);
+        }
+    }
+    finally {
+        release(pooled);
     }
 }
 
@@ -793,7 +853,7 @@ function writeColumn(node: Node, count: number, vectors: number, out: Writer): v
 
 // -- Reading --------------------------------------------------------------------------------------
 
-function readTree(from: Reader, name: string, depth: number): Node {
+function readTree(from: Reader, name: string, depth: number, segments: Segment[] | null): Node {
     if (depth > MAX_DEPTH + 1) {
         throw new Error('@esportsplus/data: codec max decode depth exceeded');
     }
@@ -808,25 +868,25 @@ function readTree(from: Reader, name: string, depth: number): Node {
 
     if (kind === LIST || kind === MAP) {
         for (let i = kind === LIST ? 1 : 2; i > 0; i--) {
-            node.children.push(readTree(from, '', depth + 1));
+            node.children.push(readTree(from, '', depth + 1, segments));
         }
     }
     else if (kind === OBJECT || kind === TUPLE || kind === UNION) {
         for (let i = 0, n = from.uint(); i < n; i++) {
-            node.children.push(readTree(from, kind === OBJECT ? from.str() : '', depth + 1));
+            node.children.push(readTree(from, kind === OBJECT ? from.str() : '', depth + 1, segments));
         }
     }
 
     if (header & DICTIONARY) {
-        let size = from.uint();
-
-        if (kind !== STRING || size > MAX_CELLS) {
+        if (kind !== STRING) {
             corrupt('dictionary');
         }
 
-        from.take(size);
-        node.dictionary = [];
-        decodeStrings(from, node.dictionary, 0, size, null);
+        let start = from.pos;
+
+        readDictionary(node, from);
+        // Filled in by `readLayout`, which knows where the segment before this one begins.
+        segments?.push({ bytes: from.buf.subarray(start, from.pos), misses: 0, node });
     }
 
     if (header & COMPRESSED) {
@@ -836,12 +896,140 @@ function readTree(from: Reader, name: string, depth: number): Node {
     return node;
 }
 
+function readDictionary(node: Node, from: Reader): void {
+    let dictionary: string[] = [],
+        size = from.uint();
+
+    if (size > MAX_CELLS) {
+        corrupt('dictionary');
+    }
+
+    from.take(size);
+    decodeStrings(from, dictionary, 0, size, null);
+    node.dictionary = dictionary;
+}
+
+
+// `readTree` for a whole message. Parsing the tree costs more than decoding a few dozen rows, so the
+// trees seen last are kept and compared with the bytes at hand first.
+function readLayout(from: Reader): Node {
+    let { buf, pos: start } = from,
+        header = buf[start]!;
+
+    if (header < LIST && start < from.end) {
+        from.pos++;
+
+        return LEAVES[header]!;
+    }
+
+    let hash = header * 31 + (header & DICTIONARY ? 0 : buf[start + 1]!);
+
+    if (header === OBJECT) {
+        hash = ((hash * 31 + buf[start + 3]!) * 31 + buf[start + 4]!) * 31 + buf[start + 2]!;
+    }
+
+    let slot = layouts[hash & (LAYOUT_SLOTS - 1)]!;
+
+    for (let i = 0, n = slot.length; i < n; i++) {
+        if (sameLayout(slot[i]!, from)) {
+            return slot[i]!.root;
+        }
+    }
+
+    let dictionaries: Segment[] = [],
+        root = readTree(from, '', 0, dictionaries),
+        end = from.pos;
+
+    if (end - start > MAX_LAYOUT || header & COMPRESSED) {
+        return root;
+    }
+
+    let segments: Segment[] = [];
+
+    for (let i = 0, n = dictionaries.length; i < n; i++) {
+        let segment = dictionaries[i]!,
+            at = segment.bytes!.byteOffset - buf.byteOffset;
+
+        segments.push({ bytes: new Uint8Array(buf.subarray(start, at)), misses: 0, node: null }, segment);
+        start = at + segment.bytes!.length;
+        segment.bytes = new Uint8Array(segment.bytes!);
+    }
+
+    segments.push({ bytes: new Uint8Array(buf.subarray(start, end)), misses: 0, node: null });
+
+    if (slot.length === LAYOUT_WAYS) {
+        slot.pop();
+    }
+
+    slot.unshift({ root, segments });
+
+    return root;
+}
+
+// Trees of a single node without content of its own.
+const LEAVES: Node[] = Array.from({ length: LIST }, (_, kind) => createNode('', kind));
+
+// Moves past the tree and returns true when it is the one of `layout`, whose dictionaries are then
+// those of this message. Otherwise leaves the reader where it was.
+function sameLayout(layout: Layout, from: Reader): boolean {
+    let { buf, cells, end, pos: start } = from,
+        p = start,
+        segments = layout.segments;
+
+    for (let i = 0, n = segments.length; i < n; i++) {
+        let segment = segments[i]!,
+            { bytes, node } = segment;
+
+        if (bytes !== null) {
+            let j = 0,
+                length = bytes.length;
+
+            if (length <= end - p) {
+                while (j < length && buf[p + j] === bytes[j]) {
+                    j++;
+                }
+            }
+
+            if (j === length) {
+                p += length;
+
+                if (node) {
+                    from.take(node.dictionary!.length);
+                    segment.misses = 0;
+                }
+
+                continue;
+            }
+        }
+
+        if (!node) {
+            from.cells = cells;
+            from.pos = start;
+
+            return false;
+        }
+
+        from.pos = p;
+        readDictionary(node, from);
+
+        if (bytes !== null) {
+            segment.bytes = ++segment.misses > 8 || from.pos - p > MAX_LAYOUT ? null : new Uint8Array(buf.subarray(p, from.pos));
+        }
+
+        p = from.pos;
+    }
+
+    from.pos = p;
+
+    return true;
+}
+
 
 function readDoubles(from: Reader, count: number): Float64Array {
-    let out = new Float64Array(count);
+    let out = doubles(count);
 
     for (let i = 0; i < count; i += VECTOR) {
-        decodeNumbers(from, out, i, Math.min(VECTOR, count - i));
+        decodeNumbers(from, out, i, Math.min(VECTOR, count - i), out.length === VECTOR);
     }
 
     return out;
@@ -849,10 +1037,10 @@ function readDoubles(from: Reader, count: number): Float64Array {
 
 
 // Lengths, codes and counts come from the payload, so each must be a sane index before use.
-function sumLengths(lengths: Float64Array): number {
+function sumLengths(lengths: Float64Array, count: number): number {
     let total = 0;
 
-    for (let i = 0, n = lengths.length; i < n; i++) {
+    for (let i = 0; i < count; i++) {
         let length = lengths[i]!;
 
         if (!(length >= 0 && length <= MAX_CELLS && Number.isInteger(length))) {
@@ -866,9 +1054,12 @@ function sumLengths(lengths: Float64Array): number {
 }
 
 
-// `raw` keeps numbers, dates and booleans as doubles; the row builders convert while assigning.
-function readValues(node: Node, from: Reader, count: number): Decoded {
+// With `raw`, dates, booleans and dictionary codes stay doubles for the row builder to convert while
+// it assigns them, unless some are absent; `converted` tells.
+function readValues(node: Node, from: Reader, count: number, raw: boolean): Decoded {
     from.take(count);
+    converted = true;
+    missing = false;
 
     if (count === 0) {
         return [];
@@ -899,19 +1090,120 @@ function readValues(node: Node, from: Reader, count: number): Decoded {
             corrupt('null flag');
     }
 
-    let values = readPresent(node, from, present);
-
     if (!states) {
+        if (raw && isConvertible(node)) {
+            converted = false;
+
+            return readDoubles(from, count);
+        }
+
+        let values = readPresent(node, from, count);
+
+        converted = true;
+        missing = false;
+
         return values;
     }
 
-    let out: unknown[] = new Array<unknown>(count);
+    let absent = false,
+        out: unknown[] = new Array<unknown>(count),
+        values = readPresent(node, from, present);
 
     for (let i = 0, p = 0; i < count; i++) {
-        out[i] = states[i] === 0 ? values[p++] : states[i] === 1 ? null : MISSING;
+        let state = states[i];
+
+        if (state === 0) {
+            out[i] = values[p++];
+        }
+        else if (state === 1) {
+            out[i] = null;
+        }
+        else {
+            absent = true;
+            out[i] = MISSING;
+        }
+    }
+
+    converted = true;
+    missing = absent;
+
+    return out;
+}
+
+
+function isConvertible(node: Node): boolean {
+    return node.kind === BOOLEAN || node.kind === DATE || (node.kind === STRING && node.dictionary !== null);
+}
+
+function convert(node: Node, raw: Float64Array, count: number): unknown[] {
+    let out: unknown[] = new Array<unknown>(count);
+
+    switch (node.kind) {
+        case BOOLEAN:
+            for (let i = 0; i < count; i++) {
+                out[i] = raw[i] === 1;
+            }
+            break;
+
+        case DATE:
+            for (let i = 0; i < count; i++) {
+                out[i] = new Date(raw[i]!);
+            }
+            break;
+
+        default: {
+            let dictionary = node.dictionary!;
+
+            for (let i = 0; i < count; i++) {
+                out[i] = dictionary[raw[i]!] ?? unknownCode();
+            }
+        }
     }
 
     return out;
+}
+
+function unknownCode(): never {
+    return corrupt('dictionary code');
+}
+
+
+function readObjects(node: Node, from: Reader, count: number): Row[] {
+    let children = node.children,
+        n = children.length,
+        columns: Decoded[] = new Array<Decoded>(n),
+        raw = true,
+        sparse = false;
+
+    for (let i = 0; i < n; i++) {
+        columns[i] = readValues(children[i]!, from, count, true);
+        raw &&= !converted || !isConvertible(children[i]!);
+        sparse ||= missing;
+    }
+
+    return assemble(node, columns, count, raw, sparse);
+}
+
+// Rows from the columns `readValues` returned. `raw`: all that can be raw are.
+function assemble(node: Node, columns: Decoded[], count: number, raw: boolean, sparse: boolean): Row[] {
+    if (raw && !sparse) {
+        let build = builderOf(node);
+
+        if (build) {
+            return build(count, columns, node.children);
+        }
+    }
+
+    for (let i = 0, n = columns.length; i < n; i++) {
+        let child = node.children[i]!,
+            column = columns[i]!;
+
+        if (column instanceof Float64Array && isConvertible(child)) {
+            columns[i] = convert(child, column, count);
+        }
+    }
+
+    return looseBuilderOf(node)(count, columns, sparse);
 }
 
 
@@ -935,35 +1227,17 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
             return out;
         }
 
-        case BOOLEAN: {
-            let bits = readDoubles(from, count),
-                out: boolean[] = new Array<boolean>(count);
-
-            for (let i = 0; i < count; i++) {
-                out[i] = bits[i] === 1;
-            }
-
-            return out;
-        }
+        case BOOLEAN:
+        case DATE:
+            return convert(node, readDoubles(from, count), count);
 
         case BYTES:
         case TYPED:
             return readBinary(node, from, count);
 
-        case DATE: {
-            let times = readDoubles(from, count),
-                out: Date[] = new Array<Date>(count);
-
-            for (let i = 0; i < count; i++) {
-                out[i] = new Date(times[i]!);
-            }
-
-            return out;
-        }
-
         case LIST: {
             let lengths = readDoubles(from, count),
-                items = readValues(node.children[0]!, from, sumLengths(lengths)),
+                items = readValues(node.children[0]!, from, sumLengths(lengths, count), false),
                 out: unknown[][] = new Array<unknown[]>(count);
 
             for (let i = 0, p = 0; i < count; i++) {
@@ -981,9 +1255,9 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
 
         case MAP: {
             let lengths = readDoubles(from, count),
-                total = sumLengths(lengths),
-                keys = readValues(node.children[0]!, from, total),
-                items = readValues(node.children[1]!, from, total),
+                total = sumLengths(lengths, count),
+                keys = readValues(node.children[0]!, from, total, false),
+                items = readValues(node.children[1]!, from, total, false),
                 out: Row[] = new Array<Row>(count);
 
             for (let i = 0, p = 0; i < count; i++) {
@@ -1008,32 +1282,17 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
         case NUMBER:
             return readDoubles(from, count);
 
-        case OBJECT: {
-            let columns: Decoded[] = [];
-
-            for (let i = 0, n = node.children.length; i < n; i++) {
-                columns.push(readValues(node.children[i]!, from, count));
-            }
-
-            return builderOf(node)(count, columns);
-        }
+        case OBJECT:
+            return readObjects(node, from, count);
 
         case STRING: {
+            if (node.dictionary) {
+                return convert(node, readDoubles(from, count), count);
+            }
+
             let out: string[] = new Array<string>(count);
 
-            if (node.dictionary) {
-                let codes = readDoubles(from, count),
-                    dictionary = node.dictionary;
-
-                for (let i = 0; i < count; i++) {
-                    let value = dictionary[codes[i]!];
-
-                    out[i] = value === undefined ? corrupt('dictionary code') : value;
-                }
-            }
-            else {
-                decodeStrings(from, out, 0, count, node.symbols);
-            }
+            decodeStrings(from, out, 0, count, node.symbols);
 
             return out;
         }
@@ -1044,7 +1303,17 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
                 width = node.children.length;
 
             for (let j = 0; j < width; j++) {
-                columns.push(readValues(node.children[j]!, from, count));
+                columns.push(readValues(node.children[j]!, from, count, false));
+            }
+
+            if (width === 2) {
+                let [a, b] = columns as [Decoded, Decoded];
+
+                for (let i = 0; i < count; i++) {
+                    out[i] = [a[i], b[i]];
+                }
+
+                return out;
             }
 
             for (let i = 0; i < count; i++) {
@@ -1076,7 +1345,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
             let groups: Decoded[] = [];
 
             for (let i = 0, n = node.children.length; i < n; i++) {
-                groups.push(readValues(node.children[i]!, from, counts[i]!));
+                groups.push(readValues(node.children[i]!, from, counts[i]!, false));
             }
 
             counts.fill(0);
@@ -1101,7 +1370,7 @@ function readBinary(node: Node, from: Reader, count: number): unknown[] {
         lengths = readDoubles(from, count),
         out: unknown[] = new Array<unknown>(count);
 
-    sumLengths(lengths);
+    sumLengths(lengths, count);
 
     for (let i = 0; i < count; i++) {
         let copy = new Uint8Array(from.bytes(lengths[i]!));
@@ -1124,23 +1393,95 @@ function readBinary(node: Node, from: Reader, count: number): unknown[] {
 }
 
 
-// One generated constructor loop per distinct key list, so decoded rows share a hidden class. Rows
-// get the same prototype as the row codec's.
-function builderOf(node: Node): RowBuilder {
+// One generated constructor loop per distinct list of keys and conversions, so decoded rows share a
+// hidden class. Rows get the same prototype as the row codec's. Null where code cannot be generated.
+function builderOf(node: Node): RowBuilder | null {
     if (node.build) {
         return node.build;
     }
 
+    let children = node.children,
+        key = '',
+        n = children.length;
+
+    for (let i = 0; i < n; i++) {
+        let child = children[i]!;
+
+        key += (isConvertible(child) ? child.kind : 0) + JSON.stringify(child.name);
+    }
+
+    let build = builders.get(key);
+
+    if (!build) {
+        let args = '',
+            assign = '',
+            body = '',
+            locals = '',
+            params = '';
+
+        for (let i = 0; i < n; i++) {
+            let comma = i > 0 ? ',' : '',
+                { kind, name } = children[i]!,
+                value = `c${i}[i]`;
+
+            if (isConvertible(children[i]!)) {
+                if (kind === STRING) {
+                    body += `let s${i}=d${i}[${value}];if(s${i}===undefined)bad();`;
+                    locals += `let d${i}=k[${i}].dictionary;`;
+                    value = 's' + i;
+                }
+                else {
+                    value = kind === DATE ? `new Date(${value})` : value + '===1';
+                }
+            }
+
+            args += comma + value;
+            // `__proto__` becomes an ordinary own property: the prototype has no accessor for it.
+            assign += `this[${JSON.stringify(name)}]=v${i};`;
+            locals += `let c${i}=c[${i}];`;
+            params += comma + 'v' + i;
+        }
+
+        // The constructor assigns every field, which tells the engine how large a row is.
+        build = compile<RowBuilder>(['P', 'bad'], `
+            function Row(${params}){${assign}}
+            Row.prototype=P;
+            return function build(n,c,k){${locals}let out=new Array(n);for(let i=0;i<n;i++){${body}out[i]=new Row(${args});}return out;};
+        `, [recordPrototype, unknownCode]) ?? undefined;
+
+        if (!build) {
+            return null;
+        }
+
+        remember(builders, key, build);
+    }
+
+    return node.build = build;
+}
+
+function remember<T>(known: Map<string, T>, key: string, build: T): void {
+    if (known.size >= 1024) {
+        known.clear();
+    }
+
+    known.set(key, build);
+}
+
+// For columns that hold final values, some of which may be MISSING.
+function looseBuilderOf(node: Node): LooseBuilder {
+    if (node.loose) {
+        return node.loose;
+    }
+
     let names = node.children.map((child) => child.name),
         key = JSON.stringify(names),
-        build = builders.get(key);
+        build = looseBuilders.get(key);
 
     if (!build) {
         let checked = '',
             plain = '';
 
         for (let i = 0, n = names.length; i < n; i++) {
-            // Literal `__proto__` assignment on a null-prototype object creates an own property.
             let assign = `r[${JSON.stringify(names[i])}]=c${i}[i];`;
 
             checked += `if(c${i}[i]!==M)${assign}`;
@@ -1153,20 +1494,16 @@ function builderOf(node: Node): RowBuilder {
 
         let locals = names.map((_, i) => `let c${i}=c[${i}];`).join('');
 
-        build = compile<RowBuilder>(['C', 'M'], `
+        build = compile<LooseBuilder>(['C', 'M'], `
             function plain(n,c){${locals}let out=new Array(n);for(let i=0;i<n;i++){let r=new C();${plain}out[i]=r;}return out;}
             function checked(n,c){${locals}let out=new Array(n);for(let i=0;i<n;i++){let r=new C();${checked}out[i]=r;}return out;}
-            return function build(n,c){for(let i=0;i<c.length;i++){if(Array.isArray(c[i])&&c[i].includes(M))return checked(n,c);}return plain(n,c);};
+            return function build(n,c,sparse){return sparse?checked(n,c):plain(n,c);};
         `, [ctor, MISSING]) ?? ((count, columns) => buildRows(names, count, columns));
 
-        if (builders.size >= 1024) {
-            builders.clear();
-        }
-
-        builders.set(key, build);
+        remember(looseBuilders, key, build);
     }
 
-    return node.build = build;
+    return node.loose = build;
 }
 
 
@@ -1201,16 +1538,15 @@ type ColumnReader = {
 };
 
 
-function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: number): Table<T> {
-    let from = new Reader(buf, offset, end, maxCells);
-
+// Reads what precedes the node tree and returns the number of rows.
+function readHeader(from: Reader): number {
     if (from.u8() !== TABLE) {
         throw new Error('@esportsplus/data: not a table');
     }
 
     let size = from.uint();
 
-    if (size > end - from.pos) {
+    if (size > from.end - from.pos) {
         throw new Error(TRUNCATED);
     }
 
@@ -1222,8 +1558,13 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
         throw new Error('@esportsplus/data: unsupported table version ' + version);
     }
 
-    let length = from.uint(),
-        root = readTree(from, '', 0);
+    return from.uint();
+}
+
+function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: number): Table<T> {
+    let from = new Reader(buf, offset, end, maxCells),
+        length = readHeader(from),
+        root = readTree(from, '', 0, null);
 
     if (root.kind !== OBJECT) {
         corrupt('root');
@@ -1328,7 +1669,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
             corrupt('null flag');
         }
 
-        decodeNumbers(from, stateScratch, 0, count);
+        decodeNumbers(from, stateScratch, 0, count, true);
 
         let present = 0,
             states = stateScratch.slice(0, count);
@@ -1339,17 +1680,20 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
             }
         }
 
-        let values = readDoubles(from, present);
+        let pooled = mark(),
+            values = readDoubles(from, present);
 
         for (let i = 0, p = 0; i < count; i++) {
             out[start + i] = states[i] === 0 ? values[p++]! : NaN;
         }
+
+        release(pooled);
     }
 
-    function readVector(column: ColumnReader, vector: number): Decoded {
+    function readVector(column: ColumnReader, vector: number, raw: boolean): Decoded {
         seek(column, vector);
 
-        return readValues(column.node, from, sizeOf(vector));
+        return readValues(column.node, from, sizeOf(vector), raw);
     }
 
     // Narrows `selection` (row offsets inside the vector) to rows matching one predicate; returns
@@ -1365,7 +1709,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
                 return 0;
             }
 
-            let values = readVector(column, vector);
+            let values = readVector(column, vector, false);
 
             for (let i = 0; i < selected; i++) {
                 if (values[selection[i]!] === predicate) {
@@ -1391,7 +1735,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
         let kept = 0;
 
         if (node.kind === BIGINT) {
-            let values = readVector(column, vector);
+            let values = readVector(column, vector, false);
 
             for (let i = 0; i < selected; i++) {
                 let value = values[selection[i]!] as bigint | null;
@@ -1419,11 +1763,17 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
     }
 
     // One vector of every column, narrowed to `selection` when given.
-    function readRows(vector: number, readers: ColumnReader[], build: RowBuilder, selection: ArrayLike<number> | null, selected: number): Row[] {
-        let columns: Decoded[] = [];
+    function readRows(vector: number, readers: ColumnReader[], node: Node, selection: ArrayLike<number> | null, selected: number): Row[] {
+        let columns: Decoded[] = [],
+            pooled = mark(),
+            raw = selection === null,
+            sparse = false;
 
         for (let i = 0, n = readers.length; i < n; i++) {
-            let values = readVector(readers[i]!, vector);
+            let values = readVector(readers[i]!, vector, selection === null);
+
+            raw &&= !converted || !isConvertible(readers[i]!.node);
+            sparse ||= missing;
 
             if (selection) {
                 let picked: unknown[] = new Array<unknown>(selected);
@@ -1438,10 +1788,14 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
             columns.push(values);
         }
 
-        return build(selected, columns);
+        let rows = assemble(node, columns, selected, raw, sparse);
+
+        release(pooled);
+
+        return rows;
     }
 
-    function project(select: string[] | undefined): { build: RowBuilder; readers: ColumnReader[] } {
+    function project(select: string[] | undefined): { node: Node; readers: ColumnReader[] } {
         let node = select ? createNode('', OBJECT) : root,
             readers: ColumnReader[] = [];
 
@@ -1453,7 +1807,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
             node.children = readers.map((reader) => reader.node);
         }
 
-        return { build: builderOf(node), readers };
+        return { node, readers };
     }
 
     return {
@@ -1492,12 +1846,15 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
                 out: unknown[] = new Array<unknown>(length);
 
             for (let v = 0; v < vectors; v++) {
-                let start = v * VECTOR,
-                    values = readVector(column, v);
+                let pooled = mark(),
+                    start = v * VECTOR,
+                    values = readVector(column, v, false);
 
-                for (let i = 0, n = values.length; i < n; i++) {
+                for (let i = 0, n = sizeOf(v); i < n; i++) {
                     out[start + i] = values[i] === MISSING ? undefined : values[i];
                 }
+
+                release(pooled);
             }
 
             return out as never;
@@ -1527,10 +1884,10 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
                 throw new RangeError('@esportsplus/data: table row ' + index + ' is out of range');
             }
 
-            let { build, readers } = project(undefined),
+            let { node, readers } = project(undefined),
                 vector = Math.floor(index / VECTOR);
 
-            return readRows(vector, readers, build, [index % VECTOR], 1)[0] as T;
+            return readRows(vector, readers, node, [index % VECTOR], 1)[0] as T;
         },
 
         rows() {
@@ -1538,7 +1895,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
         },
 
         scan(options = {}) {
-            let { build, readers } = project(options.select),
+            let { node, readers } = project(options.select),
                 limit = options.limit ?? Infinity,
                 out: Row[] = [],
                 predicates: { column: ColumnReader; predicate: Predicate }[] = [];
@@ -1548,14 +1905,14 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
             }
 
             if (readers.length === 0 && predicates.length === 0) {
-                return build(Math.min(length, limit), []) as T[];
+                return assemble(node, [], Math.min(length, limit), true, false) as T[];
             }
 
             for (let v = 0; v < vectors && out.length < limit; v++) {
                 let count = sizeOf(v);
 
                 if (predicates.length === 0) {
-                    let rows = readRows(v, readers, build, null, count);
+                    let rows = readRows(v, readers, node, null, count);
 
                     for (let i = 0, n = Math.min(count, limit - out.length); i < n; i++) {
                         out.push(rows[i]!);
@@ -1581,7 +1938,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
 
                 selected = Math.min(selected, limit - out.length);
 
-                let rows = readRows(v, readers, build, selection, selected);
+                let rows = readRows(v, readers, node, selection, selected);
 
                 for (let i = 0; i < selected; i++) {
                     out.push(rows[i]!);
@@ -1640,15 +1997,22 @@ function isTabular(rows: unknown[]): boolean {
 // out before the next call, or return null when the values should be encoded one by one instead.
 function packColumn(values: unknown[]): Writer | null {
     let count = values.length,
-        node = buildNode('', values, count, 0);
+        pooled = mark();
 
-    cells = 0;
-    writer.pos = 0;
-    writer.uint(count);
-    writeTree(node, writer);
+    try {
+        let node = buildNode('', values, count, 0);
 
-    for (let i = 0; i < count; i += VECTOR) {
-        writeValues(node, Math.min(VECTOR, count - i), writer);
+        cells = 0;
+        writer.pos = 0;
+        writer.uint(count);
+        writeTree(node, writer);
+
+        for (let i = 0; i < count; i += VECTOR) {
+            writeValues(node, Math.min(VECTOR, count - i), writer);
+        }
+    }
+    finally {
+        release(pooled);
     }
 
     return cells > MAX_MESSAGE_CELLS ? null : writer;
@@ -1672,23 +2036,110 @@ function readColumn(buf: Uint8Array, pos: number, end: number, maxCells: number)
         from.take(count);
     }
 
-    let node = readTree(from, '', 0),
-        out: unknown[] = new Array<unknown>(count);
+    let node = readLayout(from),
+        pooled = mark();
 
-    for (let i = 0; i < count; i += VECTOR) {
-        let size = Math.min(VECTOR, count - i),
-            values = readValues(node, from, size);
+    try {
+        // One vector or less: every kind but numbers comes back as an array of its own.
+        if (count <= VECTOR) {
+            let values = readValues(node, from, count, false);
 
-        for (let j = 0; j < size; j++) {
-            out[i + j] = values[j];
+            return values instanceof Float64Array ? boxed(values, count) : values;
         }
+
+        let out: unknown[] = new Array<unknown>(count);
+
+        for (let i = 0; i < count; i += VECTOR) {
+            let size = Math.min(VECTOR, count - i),
+                values = readValues(node, from, size, false);
+
+            for (let j = 0; j < size; j++) {
+                out[i + j] = values[j];
+            }
+
+            release(pooled);
+        }
+
+        return out;
+    }
+    finally {
+        release(pooled);
+    }
+}
+
+// Two loops, so that arrays of integers and arrays of fractions each keep a representation of their
+// own in the engine.
+function boxed(values: Float64Array, count: number): number[] {
+    let last = values[count - 1]!;
+
+    if ((last | 0) === last) {
+        let out: number[] = new Array<number>(count);
+
+        for (let i = 0; i < count; i++) {
+            out[i] = values[i]!;
+        }
+
+        return out;
+    }
+
+    let out: number[] = new Array<number>(count);
+
+    for (let i = 0; i < count; i++) {
+        out[i] = values[i]!;
     }
 
     return out;
 }
 
 function readRecords(buf: Uint8Array, pos: number, end: number, maxCells: number): unknown[] {
-    return openTable(buf, pos, end, maxCells).rows();
+    let from = new Reader(buf, pos, end, maxCells),
+        length = readHeader(from);
+
+    if (length > VECTOR) {
+        return openTable(buf, pos, end, maxCells).rows();
+    }
+
+    let root = readLayout(from);
+
+    if (root.kind !== OBJECT) {
+        corrupt('root');
+    }
+
+    let children = root.children,
+        n = children.length;
+
+    // Column-less rows (`[{}, {}]`) have no data to bound the count.
+    if (n === 0) {
+        from.take(length);
+    }
+
+    // What `openTable(…).rows()` does, for the usual message: one vector, read from front to back.
+    let columns: Decoded[] = new Array<Decoded>(n),
+        last = from.end,
+        pooled = mark(),
+        raw = true,
+        sparse = false;
+
+    try {
+        for (let i = 0; i < n; i++) {
+            let size = from.uint(),
+                start = from.skip(size);
+
+            from.cells = maxCells;
+            from.end = start + size;
+            from.pos = start;
+            columns[i] = readValues(children[i]!, from, length, true);
+            from.end = last;
+            from.pos = start + size;
+            raw &&= !converted || !isConvertible(children[i]!);
+            sparse ||= missing;
+        }
+
+        return assemble(root, columns, length, raw, sparse);
+    }
+    finally {
+        release(pooled);
+    }
 }
 
 

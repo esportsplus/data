@@ -7,6 +7,7 @@ import { readColumn, readRecords } from '../columnar/table';
 import { SchemaMissError } from './errors';
 import { F32, F64, NEGATIVE, POSITIVE, readF32, readF64, readScaled, WIDTH } from './numbers';
 import { compile, readBI64, readStr, TYPED_ARRAY_BPE, TYPED_ARRAY_CTORS } from './platform';
+import { SHORTEST, Strings } from './strings';
 import { recordPrototype, resolve } from './shapes';
 
 import type { Registry, Shape } from './shapes';
@@ -70,32 +71,32 @@ function readCount(buf: Uint8Array): number {
     return count > at.end - at.pos ? truncated() : count;
 }
 
-function readHash(buf: Uint8Array): number {
-    let p = take(4);
-
-    return (buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16) | (buf[p + 3]! << 24)) >>> 0;
+// A shape hash as the signed integer `Shape.id` holds.
+function idAt(buf: Uint8Array, p: number): number {
+    return buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16) | (buf[p + 3]! << 24);
 }
 
 function readShape(buf: Uint8Array): Shape {
-    let hash = readHash(buf),
-        shape = lookup(hash);
+    let id = idAt(buf, take(4)),
+        shape = lookup(id);
 
     if (!shape) {
-        throw new SchemaMissError(hash);
+        throw new SchemaMissError(id >>> 0);
     }
 
     return shape;
 }
 
-function lookup(hash: number): Shape | null {
+function lookup(id: number): Shape | null {
     let recent = registry!.recent;
 
     // Most connections carry runs of one message type.
-    if (recent !== null && recent.hash === hash) {
+    if (recent !== null && recent.id === id) {
         return recent;
     }
 
-    let shape = registry!.shapes.get(hash) ?? nested(() => resolve(registry!, hash));
+    let hash = id >>> 0,
+        shape = registry!.shapes.get(hash) ?? nested(() => resolve(registry!, hash));
 
     if (shape) {
         registry!.recent = shape;
@@ -341,52 +342,100 @@ function readRecord(buf: Uint8Array, shape: Shape): Record<string, unknown> {
     return out;
 }
 
-// The reader for one field, given the first byte of its value in a recent message. `p` is the
-// position, `e` the end of the message, `t` a scratch byte.
-function generateField(buf: Uint8Array, start: number, name: string): string {
-    let miss = `else{s.pos=p;${name}=read(b);p=s.pos;}`,
-        tag = buf[start]!;
+// A record inside a record. `expected` is the shape this field had last, `pos` where its tag is.
+function readChild(buf: Uint8Array, pos: number, expected: Shape): unknown {
+    at.pos = pos;
+
+    if (buf[pos] !== RECORD || pos + 5 > at.end || idAt(buf, pos + 1) !== expected.id) {
+        return readValue(buf);
+    }
+
+    at.pos = pos + 5;
+    deeper();
+
+    let out = readRecord(buf, expected);
+
+    at.depth--;
+
+    return out;
+}
+
+// Integers. k = (z >>> 1) ^ -(z & 1) undoes the zigzag, without leaving int32 up to four bytes.
+const INLINE_INTEGERS: Record<number, string> = {
+    [POSITIVE]: '128+b[p+1]',
+    [POSITIVE + 1]: '(q=b[p+1]|b[p+2]<<8,q>>>1^-(q&1))',
+    [POSITIVE + 2]: '(q=b[p+1]|b[p+2]<<8|b[p+3]<<16,q>>>1^-(q&1))',
+    [POSITIVE + 3]: '(q=b[p+1]|b[p+2]<<8|b[p+3]<<16|b[p+4]<<24,q>>>1^-(q&1))',
+    // Milliseconds since 1970 take six bytes.
+    [POSITIVE + 4]: '(q=b[p+1]|b[p+2]<<8|b[p+3]<<16|b[p+4]<<24,t=(b[p+5]|b[p+6]<<8)*2147483648+(q>>>1),q&1?-1-t:t)',
+    [NEGATIVE]: '-1-b[p+1]',
+};
+
+// The reader for field `i`, given the first byte of its value in a recent message. `p` is the
+// position, `e` the end of the message, `t` that byte, `q` scratch. Only strings look at the end, for
+// native calls reject a range outside the buffer. Any other read past it yields undefined or bytes
+// that do not matter, because the reader checks once, after the last field, and throws.
+function generateField(buf: Uint8Array, start: number, i: number): string {
+    let miss = `{s.pos=p;v${i}=read(b);p=s.pos;}`,
+        tag = buf[start]!,
+        // Counters outgrow their width sooner or later and prices vary in it, so all are covered.
+        number = `if((t=b[p])<128){v${i}=t;p++;}else if(t>207&&t<254){v${i}=scaled(b,p+1,t);p+=1+width[t-208];}else ${miss}`;
 
     if (tag < STRING) {
-        // Counters outgrow the one-byte range sooner or later, so cover the wider forms too.
-        return `if(p<e&&(t=b[p])<128){${name}=t;p++;}else if(p<e&&t>207&&t<254&&(q=p+1+width[t-208])<=e){${name}=scaled(b,p+1,t);p=q;}${miss}`;
+        return number;
     }
 
     if (tag < NULL) {
-        return `if(p<e&&(t=b[p]-128)>=0&&t<64&&(q=p+1+t)<=e){${name}=text(b,p+1,t);p=q;}${miss}`;
+        let read = tag < STRING + SHORTEST ? 'text' : `x${i}.read`;
+
+        return `if((t=b[p]-128)>=0&&t<64&&(q=p+1+t)<=e){v${i}=${read}(b,p+1,t);p=q;}else ${miss}`;
+    }
+
+    if (INLINE_INTEGERS[tag]) {
+        return `if(b[p]===${tag}){v${i}=${INLINE_INTEGERS[tag]};p+=${tag === NEGATIVE ? 2 : 1 + WIDTH[tag - POSITIVE]!};}else ${number}`;
     }
 
     if (tag >= POSITIVE && tag < 0xFE) {
-        return `if(p<e&&(t=b[p])>207&&t<254&&(q=p+1+width[t-208])<=e){${name}=scaled(b,p+1,t);p=q;}${miss}`;
+        return number;
     }
 
     switch (tag) {
         case FALSE:
         case TRUE:
-            return `if(p<e&&((t=b[p])===${TRUE}||t===${FALSE})){${name}=t===${TRUE};p++;}${miss}`;
+            return `if((t=b[p])===${TRUE}||t===${FALSE}){v${i}=t===${TRUE};p++;}else ${miss}`;
         case F64:
-            return `if(b[p]===${F64}&&p+9<=e){${name}=f64(b,p+1);p+=9;}${miss}`;
+            return `if(b[p]===${F64}){v${i}=f64(b,p+1);p+=9;}else ${miss}`;
+        case RECORD:
+            return `v${i}=child(b,p,x${i});p=s.pos;`;
     }
 
-    return `s.pos=p;${name}=read(b);p=s.pos;`;
+    return miss;
 }
 
 function generate(buf: Uint8Array, shape: Shape, starts: number[]): Shape['decode'] {
     let assign = '',
         body = '',
+        extras: unknown[] = [],
         keys = shape.keys,
-        locals = '';
+        locals = '',
+        params = '';
 
     for (let i = 0, n = keys.length; i < n; i++) {
-        locals += ',v' + i;
-        body += generateField(buf, starts[i]!, 'v' + i) + '\n';
-        assign += `r[${JSON.stringify(keys[i])}]=v${i};`;
+        let start = starts[i]!,
+            tag = buf[start]!;
+
+        assign += `this[${JSON.stringify(keys[i])}]=v${i};`;
+        body += generateField(buf, start, i) + '\n';
+        extras.push(tag === RECORD ? lookup(idAt(buf, start + 1)) : tag >= STRING + SHORTEST && tag < NULL ? new Strings() : null);
+        locals += `,x${i}=x[${i}]`;
+        params += (i > 0 ? ',v' : 'v') + i;
     }
 
+    // The constructor assigns every field, which tells the engine how large a record is.
     return compile<Shape['decode']>(
-        ['s', 'read', 'text', 'scaled', 'width', 'f64', 'C'],
-        `return function decode(b){let e=s.end,p=s.pos,q=0,t=0${locals};${body}s.pos=p;let r=new C();${assign}return r;}`,
-        [at, readValue, readStr, readScaled, WIDTH, readF64, shape.create]
+        ['s', 'read', 'child', 'text', 'scaled', 'width', 'f64', 'end', 'P', 'x'],
+        `let _=0${locals};function Record(${params}){${assign}}Record.prototype=P;return function decode(b){let e=s.end,p=s.pos,q=0,t=0,${params};${body}if(p>e)end();s.pos=p;return new Record(${params});}`,
+        [at, readValue, readChild, readStr, readScaled, WIDTH, readF64, truncated, recordPrototype, extras]
     );
 }
 
@@ -512,7 +561,18 @@ function decodeValue(source: Registry, cells: number, buf: Uint8Array, start: nu
 
     begin(source, cells, start, end);
 
-    let value = buf[start] === RECORD ? readRoot(buf, start) : readValue(buf);
+    let recent = source.recent,
+        value: unknown;
+
+    // A record of the same shape as the one before: straight to its reader.
+    if (recent !== null && recent.decode !== null && buf[start] === RECORD && end - start > 4 && idAt(buf, start + 1) === recent.id) {
+        at.depth = 1;
+        at.pos = start + 5;
+        value = recent.decode(buf);
+    }
+    else {
+        value = buf[start] === RECORD ? readRoot(buf, start) : readValue(buf);
+    }
 
     if (whole && at.pos !== end) {
         throw new Error('@esportsplus/data: codec ' + (end - at.pos) + ' bytes follow the value; the message is corrupt');
@@ -529,7 +589,7 @@ function decodeField(source: Registry, cells: number, buf: Uint8Array, field: st
     if (buf[0] === RECORD) {
         at.pos = 1;
 
-        let shape = lookup(readHash(buf)),
+        let shape = lookup(idAt(buf, take(4))),
             index = shape ? shape.indexOf(field) : -1;
 
         if (index < 0) {

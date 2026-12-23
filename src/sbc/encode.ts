@@ -5,7 +5,7 @@
 import { ARRAY, BIGINT, BYTES, COLUMN, DATE, EXTENDED, EXTENDED_BIGINT, EXTENDED_MAP, FALSE, INT64_MIN, INT64_OVERFLOW, LONG_STRING, MAX_ARRAY_COUNT, MAX_DEPTH, NULL, RECORD, RECORDS, STRING, TABLE, TRUE, TYPED_ARRAY } from './constants';
 import { packColumn, packRecords } from '../columnar/table';
 import { writeNumber } from './numbers';
-import { byteLen, compile, TYPED_ARRAY_IDS, writeBI64, writeUtf8 } from './platform';
+import { byteLen, compile, isBuffer, typedArrayId, writeBI64, writeUtf8 } from './platform';
 import { shapeOf } from './shapes';
 import { isPlain, unrepresentable } from './values';
 
@@ -168,14 +168,14 @@ function writeObject(buf: Uint8Array, pos: number, value: Instance): number {
         return writeNumber(buf, pos + 1, value.getTime());
     }
 
-    if (value instanceof Uint8Array) {
+    if (value instanceof Uint8Array && !isBuffer(value)) {
         buf[pos] = BYTES;
 
         return writeRaw(buf, writeLength(buf, pos + 1, value.length), value);
     }
 
     if (ArrayBuffer.isView(value)) {
-        let type = TYPED_ARRAY_IDS.get(value.constructor) ?? unrepresentable(value);
+        let type = typedArrayId(value) ?? unrepresentable(value);
 
         buf[pos] = TYPED_ARRAY;
         buf[pos + 1] = type;

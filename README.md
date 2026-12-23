@@ -83,7 +83,7 @@ Every value describes itself. The first byte says what follows, and often holds 
 | `C0` / `C1` / `C2` | `null` / `false` / `true` | |
 | `C3` | longer string | varint length + UTF-8 |
 | `C4` | `Uint8Array` | varint length + bytes |
-| `C5` | other typed array | u8 type + varint length + bytes |
+| `C5` | other typed array, `Buffer` | u8 type + varint length + bytes |
 | `C6` | `bigint` within ±2^53 | number |
 | `C7` / `C8` | float64 / float32 | 8 / 4 bytes |
 | `C9` | array | varint count + values |
@@ -107,7 +107,8 @@ Every value describes itself. The first byte says what follows, and often holds 
 - `undefined` and array holes decode as `null`. A value with no representation (`Map`, `Set`, a
   function, a symbol, a class instance) makes `encode()` throw, as does one that contains itself or is
   nested more than 64 levels deep.
-- A decoded `Uint8Array` is a copy, never a view into the source buffer.
+- A decoded `Uint8Array` is a copy, never a view into the source buffer. A Node `Buffer` comes back as a
+  `Buffer`, and as a `Uint8Array` in browsers.
 - `decode` throws if bytes are left over after the value. That catches most corrupted messages.
 
 Data written by 0.15 and earlier cannot be read.

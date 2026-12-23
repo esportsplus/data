@@ -15,21 +15,26 @@ import type { Reader, Writer } from './io';
 
 const CACHE = 256;
 
+// Entries searched one by one.
+const FEW = 12;
+
 const MAX_DICTIONARY = 65536;
 
 
 let cacheCodes = new Uint32Array(CACHE),
     cacheKeys: (string | undefined)[] = new Array<string | undefined>(CACHE).fill(undefined),
+    cacheSlots = new Uint8Array(CACHE),
     lengths = new Float64Array(1024);
 
 
 // Assigns dictionary codes, or returns null as soon as the column looks too distinct to benefit.
 function buildDictionary(values: string[], count: number, codes: Float64Array): string[] | null {
     let dictionary: string[] = [],
-        index = new Map<string, number>(),
-        limit = Math.min(MAX_DICTIONARY, Math.max(1, count >>> 1));
-
-    cacheKeys.fill(undefined);
+        // Not needed while there are few enough to look through.
+        index: Map<string, number> | null = null,
+        limit = Math.min(MAX_DICTIONARY, Math.max(1, count >>> 1)),
+        result: string[] | null = dictionary,
+        touched = 0;
 
     for (let i = 0; i < count; i++) {
         let value = values[i]!,
@@ -41,20 +46,29 @@ function buildDictionary(values: string[], count: number, codes: Float64Array): 
             continue;
         }
 
-        let code = index.get(value);
+        let code = index ? index.get(value) ?? -1 : dictionary.indexOf(value);
 
-        if (code === undefined) {
+        if (code < 0) {
             code = dictionary.length;
 
             // Bail early on unique columns: after 256 rows, more than 3/4 distinct will not recover.
             if (code >= limit || (i > 256 && code * 4 > i * 3)) {
-                cacheKeys.fill(undefined);
-
-                return null;
+                result = null;
+                break;
             }
 
             dictionary.push(value);
-            index.set(value, code);
+
+            if (index) {
+                index.set(value, code);
+            }
+            else if (code === FEW) {
+                index = new Map(dictionary.map((known, at) => [known, at]));
+            }
+        }
+
+        if (touched < CACHE) {
+            cacheSlots[touched++] = slot;
         }
 
         cacheCodes[slot] = code;
@@ -63,9 +77,16 @@ function buildDictionary(values: string[], count: number, codes: Float64Array): 
     }
 
     // Do not pin the caller's strings in module state.
-    cacheKeys.fill(undefined);
+    if (touched === CACHE) {
+        cacheKeys.fill(undefined);
+    }
+    else {
+        for (let i = 0; i < touched; i++) {
+            cacheKeys[cacheSlots[i]!] = undefined;
+        }
+    }
 
-    return dictionary;
+    return result;
 }
 
 
@@ -108,7 +129,7 @@ function decodeStrings(from: Reader, out: unknown[], start: number, count: numbe
     for (let i = 0; i < count; i += 1024) {
         let size = Math.min(1024, count - i);
 
-        decodeNumbers(from, lengths, 0, size);
+        decodeNumbers(from, lengths, 0, size, true);
 
         let at = 0,
             text = readText(from, symbols);

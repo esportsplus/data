@@ -57,17 +57,40 @@ let deltas = new Float64Array(VECTOR),
     widths = new Uint32Array(55);
 
 
-// Smallest e with v === round(v * 10^e) / 10^e, or -1 when v is not a short decimal.
-function exponentOf(value: number): number {
-    for (let e = 0; e <= MAX_EXPONENT; e++) {
-        let k = Math.round(value * POW10[e]!);
+// Up to this magnitude `value * 10^e` is accurate enough to be conclusive: a value that is not a
+// multiple of 10^-e is not one of any coarser step either.
+const CONCLUSIVE = MAX_INT / 2;
 
+// Smallest e with v === round(v * 10^e) / 10^e, or -1 when v is not a short decimal. `likely` is
+// where to look first, usually the result for a neighbouring value.
+function exponentOf(value: number, likely = 0): number {
+    let e = 0,
+        size = Math.abs(value);
+
+    if (likely > 0 && size * POW10[likely]! <= CONCLUSIVE && isMultiple(value, likely) && !isMultiple(value, likely - 1)) {
+        return likely;
+    }
+
+    // Raw doubles fail every test below. One at the finest conclusive step rules out all up to it.
+    if (!isMultiple(value, 2) && size <= CONCLUSIVE) {
+        let top = MAX_EXPONENT;
+
+        while (size * POW10[top]! > CONCLUSIVE) {
+            top--;
+        }
+
+        if (!isMultiple(value, top)) {
+            e = top + 1;
+        }
+    }
+
+    for (; e <= MAX_EXPONENT; e++) {
         // Also rejects NaN and the infinities.
-        if (!(k <= MAX_INT && k >= -MAX_INT)) {
+        if (!(Math.round(size * POW10[e]!) <= MAX_INT)) {
             return -1;
         }
 
-        if (k / POW10[e]! === value) {
+        if (isMultiple(value, e)) {
             return e;
         }
     }
@@ -75,18 +98,23 @@ function exponentOf(value: number): number {
     return -1;
 }
 
+function isMultiple(value: number, e: number): boolean {
+    return Math.round(value * POW10[e]!) / POW10[e]! === value;
+}
+
 
 // Picks the exponent that covers the sample, letting a lone high-precision value fall out as an
 // exception instead of multiplying every other value by it.
 function chooseExponent(values: Float64Array, start: number, count: number): number {
     let failed = 0,
+        likely = 0,
         sampled = 0,
         step = Math.max(1, Math.floor(count / SAMPLES));
 
     exponents.fill(0);
 
     for (let i = 0; i < count; i += step) {
-        let e = exponentOf(values[start + i]!);
+        let e = exponentOf(values[start + i]!, likely);
 
         sampled++;
 
@@ -97,6 +125,7 @@ function chooseExponent(values: Float64Array, start: number, count: number): num
         }
         else {
             exponents[e]!++;
+            likely = e;
         }
     }
 
@@ -466,7 +495,8 @@ function encodeNumbers(values: Float64Array, start: number, count: number, out: 
 }
 
 
-function decodeNumbers(from: Reader, out: Float64Array, start: number, count: number): void {
+// `padded`: what follows the values in `out`, up to the next multiple of 32, may be overwritten.
+function decodeNumbers(from: Reader, out: Float64Array, start: number, count: number, padded = false): void {
     if (count === 0) {
         return;
     }
@@ -489,7 +519,7 @@ function decodeNumbers(from: Reader, out: Float64Array, start: number, count: nu
                 at = from.skip(packedBytes(count, width));
 
             if (header & PATCHES) {
-                unpack(from.buf, at, width, count, scratch, 0, 0, 0, false, 1);
+                unpack(from.buf, at, width, count, scratch, 0, 0, 0, false, 1, true);
                 readPatches(from, scratch, 0, count, false);
 
                 for (let i = 0; i < count; i++) {
@@ -503,7 +533,7 @@ function decodeNumbers(from: Reader, out: Float64Array, start: number, count: nu
                 }
             }
             else {
-                unpack(from.buf, at, width, count, out, start, base, step, mode === DELTA, scale);
+                unpack(from.buf, at, width, count, out, start, base, step, mode === DELTA, scale, padded);
             }
 
             if (header & EXCEPTIONS) {
@@ -519,36 +549,49 @@ function decodeNumbers(from: Reader, out: Float64Array, start: number, count: nu
                 min = from.u32(),
                 lowWidth = 32 - zeros;
 
-            unpack(from.buf, from.skip(packedBytes(count, highWidth)), highWidth, count, halves, 0, min, 0, false, 1);
+            unpack(from.buf, from.skip(packedBytes(count, highWidth)), highWidth, count, halves, 0, min, 0, false, 1, true);
 
             if (lowWidth > 0) {
-                unpack(from.buf, from.skip(packedBytes(count, lowWidth)), lowWidth, count, deltas, 0, 0, 0, false, 1);
+                unpack(from.buf, from.skip(packedBytes(count, lowWidth)), lowWidth, count, deltas, 0, 0, 0, false, 1, true);
             }
 
             for (let i = 0; i < count; i++) {
                 let high = halves[i]! >>> 0;
 
+                // Shifting by 32 is a shift by 0 in JS, but zeros === 32 implies lowWidth === 0.
                 scratchWords[i * 2] = lowWidth > 0 ? deltas[i]! << zeros : 0;
                 scratchWords[i * 2 + 1] = (high >>> 1) | (high << 31);
             }
 
-            // Shifting by 32 is a shift by 0 in JS, but zeros === 32 implies lowWidth === 0.
-            out.set(count === VECTOR ? scratch : scratch.subarray(0, count), start);
+            copyScratch(out, start, count);
 
             return;
         }
 
-        case RAW:
-            scratchBytes.set(from.bytes(count * 8));
-            out.set(count === VECTOR ? scratch : scratch.subarray(0, count), start);
+        case RAW: {
+            let buf = from.buf,
+                p = from.skip(count * 8);
+
+            for (let i = 0, n = count * 2; i < n; i++, p += 4) {
+                scratchWords[i] = buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16) | (buf[p + 3]! << 24);
+            }
+
+            copyScratch(out, start, count);
 
             return;
+        }
 
         default:
             throw new Error('@esportsplus/data: columnar vector has an unknown encoding ' + mode);
     }
 }
 
+
+function copyScratch(out: Float64Array, start: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+        out[start + i] = scratch[i]!;
+    }
+}
 
 function readWidth(from: Reader): number {
     let width = from.u8();

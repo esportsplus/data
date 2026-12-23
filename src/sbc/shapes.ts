@@ -51,11 +51,16 @@ class Shape {
 
     encodes = 0;
 
+    // The hash as a signed integer. Half of all hashes exceed the engine's small integers, and
+    // comparing those means comparing boxed doubles.
+    readonly id: number;
+
     private positions: Map<string, number> | null = null;
 
 
     constructor(readonly keys: string[], readonly hash: number) {
         this.create = createConstructor();
+        this.id = hash | 0;
     }
 
 

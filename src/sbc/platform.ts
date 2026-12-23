@@ -23,10 +23,14 @@ function readShortStrAscii(buf: Uint8Array, start: number, len: number): string 
         return null;
     }
 
+    let bits = 0;
+
     for (let i = start, e = start + len; i < e; i++) {
-        if (buf[i]! > 127) {
-            return null;
-        }
+        bits |= buf[i]!;
+    }
+
+    if (bits > 127) {
+        return null;
     }
 
     let s = start;
@@ -205,10 +209,14 @@ let browser = {
 };
 
 
-let generating = true;
+let generated = 0,
+    generating = true;
 
 // Builds a function from generated source, or returns null where a Content-Security-Policy forbids
 // that. Callers then keep using their plain loop, which gives the same result more slowly.
+//
+// The number makes every source unique. V8 lets functions of equal source share what it learned about
+// their types, and two codecs with a shape in common would then slow each other down by half.
 function compile<T>(params: string[], body: string, args: unknown[]): T | null {
     if (!generating) {
         return null;
@@ -216,7 +224,7 @@ function compile<T>(params: string[], body: string, args: unknown[]): T | null {
 
     try {
         // oxlint-disable-next-line typescript/no-implied-eval -- generating code is what this function is for
-        return (new Function(...params, body) as (...args: unknown[]) => T)(...args);
+        return (new Function(...params, `/*${++generated}*/` + body) as (...args: unknown[]) => T)(...args);
     }
     catch (error) {
         if (!(error instanceof EvalError)) {
@@ -230,7 +238,7 @@ function compile<T>(params: string[], body: string, args: unknown[]): T | null {
 }
 
 
-let TYPED_ARRAY_BPE = [4, 8, 1, 2, 4, 1, 1, 2, 4, 8, 8];
+let TYPED_ARRAY_BPE = [4, 8, 1, 2, 4, 1, 1, 2, 4, 8, 8, 1];
 
 let TYPED_ARRAY_CTORS: (new (buf: ArrayBuffer, off: number, len: number) => ArrayBufferView)[] = [
     Float32Array, Float64Array, Int8Array, Int16Array, Int32Array,
@@ -244,6 +252,21 @@ for (let i = 0, n = TYPED_ARRAY_CTORS.length; i < n; i++) {
     TYPED_ARRAY_IDS.set(TYPED_ARRAY_CTORS[i]!, i);
 }
 
+// Node's Buffer, so that it comes back as one. Where there is none it is read as a Uint8Array.
+const BUFFER_ID = TYPED_ARRAY_CTORS.length;
+
+TYPED_ARRAY_CTORS.push(isNode
+    ? function (buf: ArrayBuffer, off: number, len: number): Buffer {
+        return Buffer.from(buf, off, len);
+    } as unknown as new (buf: ArrayBuffer, off: number, len: number) => ArrayBufferView
+    : Uint8Array);
+
+let isBuffer: (value: unknown) => boolean = isNode ? (value) => Buffer.isBuffer(value) : () => false;
+
+function typedArrayId(value: ArrayBufferView): number | undefined {
+    return isBuffer(value) ? BUFFER_ID : TYPED_ARRAY_IDS.get(value.constructor);
+}
+
 
 export {
     allocBuf,
@@ -253,11 +276,12 @@ export {
     compile,
     copyBuf,
     decodeUtf8,
+    isBuffer,
     readBI64,
     readStr,
     TYPED_ARRAY_BPE,
     TYPED_ARRAY_CTORS,
-    TYPED_ARRAY_IDS,
+    typedArrayId,
     writeBI64,
     writeUtf8,
 };

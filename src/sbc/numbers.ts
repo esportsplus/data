@@ -15,11 +15,16 @@ const F32 = 0xC8;
 
 const F64 = 0xC7;
 
+// Keeps the lowest 0 to 4 bytes.
+const MASK = new Int32Array([0, 0xFF, 0xFFFF, 0xFFFFFF, -1]);
+
 const NEGATIVE = 0xCE;
 
 const POSITIVE = 0xD0;
 
 const POW10 = [1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8];
+
+const TWO_31 = 2147483648;
 
 const TWO_32 = 4294967296;
 
@@ -64,29 +69,44 @@ function readF64(b: Uint8Array, p: number): number {
     return f64[0]!;
 }
 
-// The number after a D0–FD tag. The caller has checked that WIDTH[tag - D0] bytes are there.
+// The number after a D0–FD tag. The caller makes sure that WIDTH[tag - D0] bytes are there.
 function readScaled(b: Uint8Array, p: number, tag: number): number {
-    let z: number;
+    let index = tag - POSITIVE,
+        lo: number,
+        value: number,
+        width = WIDTH[index]!;
 
-    switch (WIDTH[tag - POSITIVE]) {
-        case 1:
-            if (tag === POSITIVE) {
-                return 128 + b[p]!;
+    if (width < 5) {
+        // All four bytes, then the surplus masked off: prices vary in width, which makes a branch
+        // on it expensive. Near the end of the buffer there may not be four.
+        if (p + 4 > b.length) {
+            lo = b[p]!;
+
+            for (let i = 1; i < width; i++) {
+                lo |= b[p + i]! << (i * 8);
             }
+        }
+        else {
+            lo = (b[p]! | (b[p + 1]! << 8) | (b[p + 2]! << 16) | (b[p + 3]! << 24)) & MASK[width]!;
+        }
 
-            z = b[p]!;
-            break;
-        case 2: z = b[p]! | (b[p + 1]! << 8); break;
-        case 3: z = b[p]! | (b[p + 1]! << 8) | (b[p + 2]! << 16); break;
-        case 4: z = (b[p]! | (b[p + 1]! << 8) | (b[p + 2]! << 16) | (b[p + 3]! << 24)) >>> 0; break;
-        case 6: z = ((b[p]! | (b[p + 1]! << 8) | (b[p + 2]! << 16) | (b[p + 3]! << 24)) >>> 0) + (b[p + 4]! | (b[p + 5]! << 8)) * TWO_32; break;
-        default: z = ((b[p]! | (b[p + 1]! << 8) | (b[p + 2]! << 16) | (b[p + 3]! << 24)) >>> 0) + (b[p + 4]! | (b[p + 5]! << 8) | (b[p + 6]! << 16)) * TWO_32;
+        if (tag === POSITIVE) {
+            return 128 + lo;
+        }
+
+        // The sign is in the lowest bit.
+        value = (lo >>> 1) ^ -(lo & 1);
+    }
+    else {
+        lo = b[p]! | (b[p + 1]! << 8) | (b[p + 2]! << 16) | (b[p + 3]! << 24);
+        value = (lo >>> 1) + (b[p + 4]! | (b[p + 5]! << 8) | (width === 7 ? b[p + 6]! << 16 : 0)) * TWO_31;
+
+        if (lo & 1) {
+            value = -1 - value;
+        }
     }
 
-    // The sign is in the lowest bit, which `& 1` reads correctly for any z below 2^53.
-    let value = z & 1 ? -(z + 1) / 2 : z / 2;
-
-    return tag < DECIMAL ? value : value / SCALE[tag - POSITIVE]!;
+    return tag < DECIMAL ? value : value / SCALE[index]!;
 }
 
 function writeRaw(b: Uint8Array, p: number, v: number): number {

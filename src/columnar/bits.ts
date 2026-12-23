@@ -17,13 +17,15 @@ const VECTOR = 1024;
 // Vectors decoded by the plain loop before a width earns a generated kernel.
 const WARM = 4;
 
+// Bytes up to which a loop over words beats `subarray` + `set`.
+const SMALL_COPY = 192;
+
 
 // One word past the largest vector so the straddling read never leaves the array.
 let kernels: (Kernel | null)[] = new Array<Kernel | null>(33 * 4).fill(null),
     uses = new Uint32Array(33 * 4),
     words = new Uint32Array(VECTOR + 2),
-    wordBytes = new Uint8Array(words.buffer),
-    tail = new Float64Array(32);
+    wordBytes = new Uint8Array(words.buffer);
 
 
 function compileKernel(width: number, delta: boolean, scaled: boolean): Kernel | null {
@@ -58,11 +60,12 @@ function compileKernel(width: number, delta: boolean, scaled: boolean): Kernel |
 }
 
 
-function unpackLoop(width: number, count: number, out: Float64Array, offset: number, base: number, step: number, delta: boolean, scale: number): void {
-    let bit = 0,
+// Values `from` to `count` of the packed words.
+function unpackLoop(width: number, from: number, count: number, out: Float64Array, offset: number, base: number, step: number, delta: boolean, scale: number): void {
+    let bit = from * width,
         mask = width === 32 ? 0xFFFFFFFF : 2 ** width - 1;
 
-    for (let i = 0; i < count; i++) {
+    for (let i = from; i < count; i++) {
         let shift = bit & 31,
             word = bit >>> 5,
             value = words[word]! >>> shift;
@@ -122,8 +125,9 @@ function pack(values: Uint32Array, count: number, width: number, buf: Uint8Array
 }
 
 
-// out[i] = (base + v[i]) / scale, or with `delta` the running sum base += step + v[i].
-function unpack(buf: Uint8Array, pos: number, width: number, count: number, out: Float64Array, offset: number, base: number, step: number, delta: boolean, scale: number): void {
+// out[i] = (base + v[i]) / scale, or with `delta` the running sum base += step + v[i]. `padded` lets
+// it write garbage behind the values, up to the next multiple of 32: kernels then do all the work.
+function unpack(buf: Uint8Array, pos: number, width: number, count: number, out: Float64Array, offset: number, base: number, step: number, delta: boolean, scale: number, padded: boolean): void {
     if (width === 0) {
         if (delta) {
             for (let i = 0; i < count; i++) {
@@ -141,8 +145,14 @@ function unpack(buf: Uint8Array, pos: number, width: number, count: number, out:
     let bytes = packedBytes(count, width);
 
     // Small copies are cheaper as a loop than as subarray + set.
-    if (bytes < 32) {
-        for (let i = 0; i < bytes; i++) {
+    if (bytes <= SMALL_COPY) {
+        let whole = bytes >>> 2;
+
+        for (let i = 0, p = pos; i < whole; i++, p += 4) {
+            words[i] = buf[p]! | (buf[p + 1]! << 8) | (buf[p + 2]! << 16) | (buf[p + 3]! << 24);
+        }
+
+        for (let i = whole << 2; i < bytes; i++) {
             wordBytes[i] = buf[pos + i]!;
         }
     }
@@ -153,7 +163,7 @@ function unpack(buf: Uint8Array, pos: number, width: number, count: number, out:
     let id = width * 4 + (delta ? 2 : 0) + (scale === 1 ? 0 : 1),
         kernel = kernels[id]!;
 
-    if (!kernel && count >= 32 && uses[id] !== 0xFFFFFFFF && ++uses[id]! > WARM) {
+    if (!kernel && (count >= 32 || padded) && uses[id] !== 0xFFFFFFFF && ++uses[id]! > WARM) {
         kernel = kernels[id] = compileKernel(width, delta, scale !== 1)!;
 
         if (!kernel) {
@@ -162,31 +172,23 @@ function unpack(buf: Uint8Array, pos: number, width: number, count: number, out:
     }
 
     if (!kernel) {
-        unpackLoop(width, count, out, offset, base, step, delta, scale);
+        unpackLoop(width, 0, count, out, offset, base, step, delta, scale);
 
         return;
     }
 
-    let whole = count & ~31;
+    let whole = (padded ? count + 31 : count) & ~31;
 
     if (whole > 0) {
         kernel(words, out, offset, offset + whole, base, step, scale);
     }
 
     if (whole < count) {
-        let rest = count - whole;
-
-        words.copyWithin(0, (whole >>> 5) * width, (whole >>> 5) * width + width + 1);
-
         if (delta && whole > 0) {
             base = Math.round(out[offset + whole - 1]! * scale);
         }
 
-        unpackLoop(width, rest, tail, 0, base, step, delta, scale);
-
-        for (let i = 0; i < rest; i++) {
-            out[offset + whole + i] = tail[i]!;
-        }
+        unpackLoop(width, whole, count, out, offset, base, step, delta, scale);
     }
 }
 
