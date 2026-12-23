@@ -7,7 +7,7 @@ import { createCache } from '../../src/sbc/cache';
 
 
 function makeSchema(hash: number): StoredSchema {
-    return { fields: [{ name: 'a', type: 'string' }], hash };
+    return { hash, keys: ['a'] };
 }
 
 

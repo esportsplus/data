@@ -1,4 +1,4 @@
-// Codec2 Platform — Buffer/DataView decided once at module load
+// Platform bindings — Buffer/DataView decided once at module load
 // Node.js: direct Buffer methods; Browser: cached DataView
 
 
@@ -9,7 +9,9 @@ interface BufferInternal extends Uint8Array {
 
 
 let isNode = typeof Buffer !== 'undefined',
-    textDecoder = new TextDecoder(),
+    // Without ignoreBOM a string that starts with U+FEFF loses it — in browsers only, since Buffer's
+    // utf8Slice keeps it.
+    textDecoder = new TextDecoder('utf-8', { ignoreBOM: true }),
     textEncoder = new TextEncoder();
 
 
@@ -112,6 +114,14 @@ let readStr: (buf: Uint8Array, start: number, len: number) => string = isNode
     : browserReadStr;
 
 
+// Bulk UTF-8 decode, without readStr's short-string path.
+let decodeUtf8: (buf: Uint8Array, start: number, end: number) => string = isNode
+    ? (buf, start, end) => typeof (buf as BufferInternal).utf8Slice === 'function'
+        ? (buf as BufferInternal).utf8Slice(start, end)
+        : (Buffer.prototype as unknown as BufferInternal).utf8Slice.call(buf, start, end)
+    : (buf, start, end) => textDecoder.decode(buf.subarray(start, end));
+
+
 let allocBuf: (n: number) => Uint8Array = isNode
     ? Buffer.alloc.bind(Buffer) as (n: number) => Uint8Array
     : browserAllocBuf;
@@ -152,18 +162,8 @@ function browserReadBI64(this: Uint8Array, off: number): bigint {
     return getDv(this).getBigInt64(this.byteOffset + off, true);
 }
 
-function browserReadF64(this: Uint8Array, off: number): number {
-    return getDv(this).getFloat64(this.byteOffset + off, true);
-}
-
 function browserWriteBI64(this: Uint8Array, value: bigint, off: number): number {
     getDv(this).setBigInt64(this.byteOffset + off, value, true);
-
-    return off + 8;
-}
-
-function browserWriteF64(this: Uint8Array, value: number, off: number): number {
-    getDv(this).setFloat64(this.byteOffset + off, value, true);
 
     return off + 8;
 }
@@ -179,17 +179,9 @@ let readBI64: ((off: number) => bigint) = isNode
     ? Buffer.prototype.readBigInt64LE
     : browserReadBI64;
 
-let readF64: ((off: number) => number) = isNode
-    ? Buffer.prototype.readDoubleLE
-    : browserReadF64;
-
 let writeBI64: ((value: bigint, off: number) => number) = isNode
     ? Buffer.prototype.writeBigInt64LE
     : browserWriteBI64;
-
-let writeF64: ((value: number, off: number) => number) = isNode
-    ? Buffer.prototype.writeDoubleLE
-    : browserWriteF64;
 
 let writeUtf8: ((str: string, off: number, len: number) => number) = isNode
     ? (Buffer.prototype as unknown as BufferInternal).utf8Write
@@ -205,166 +197,33 @@ let browser = {
     copyBuf: browserCopyBuf,
     getDv,
     readBI64: browserReadBI64,
-    readF64: browserReadF64,
     readStr: browserReadStr,
     writeBI64: browserWriteBI64,
-    writeF64: browserWriteF64,
     writeUtf8: browserWriteUtf8,
 };
 
 
-// Codegen driver — emits environment-specific code strings
-interface CodegenDriver {
-    decoderBindArgs(): unknown[];
-    decoderParams(): string;
-    encoderBindArgs(): unknown[];
-    encoderParams(): string;
-    readF64(off: string): string;
-    readStr(start: string, len: string): string;
-    writeF64(off: string, val: string): string;
-    writeStr(str: string, off: string, len: string): string;
-}
+let generating = true;
 
-
-let codegenDriver: CodegenDriver = isNode
-    ? {
-        decoderBindArgs: () => [
-            Buffer.prototype.readDoubleLE,
-            readStr,
-            readBI64,
-        ],
-        decoderParams: () => '_rF64,_rStr,_rBI64',
-        encoderBindArgs: () => [
-            Buffer.prototype.writeDoubleLE,
-            (Buffer.prototype as unknown as BufferInternal).utf8Write,
-            Buffer.byteLength,
-            writeBI64,
-        ],
-        encoderParams: () => '_wF64,_wUtf8,_bl,_wBI64',
-        readF64: (off) => `_rF64.call(b,${off})`,
-        readStr: (start, len) => `_rStr(b,${start},${len})`,
-        writeF64: (off, val) => `_wF64.call(b,${val},${off})`,
-        writeStr: (str, off, len) => `_wUtf8.call(b,${str},${off},${len})`,
-    }
-    : {
-        decoderBindArgs: () => {
-            return [
-                (buf: Uint8Array, off: number) => getDv(buf).getFloat64(buf.byteOffset + off, true),
-                readStr,
-                readBI64,
-            ];
-        },
-        decoderParams: () => '_rF64,_rStr,_rBI64',
-        encoderBindArgs: () => {
-            let te = new TextEncoder();
-
-            return [
-                (buf: Uint8Array, val: number, off: number) => { getDv(buf).setFloat64(buf.byteOffset + off, val, true); },
-                (buf: Uint8Array, str: string, off: number) => { let enc = te.encode(str); buf.set(enc, off); return enc.length; },
-                byteLen,
-                writeBI64,
-            ];
-        },
-        encoderParams: () => '_wF64,_wUtf8,_bl,_wBI64',
-        readF64: (off) => `_rF64(b,${off})`,
-        readStr: (start, len) => `_rStr(b,${start},${len})`,
-        writeF64: (off, val) => `_wF64(b,${val},${off})`,
-        writeStr: (str, off, _len) => `_wUtf8(b,${str},${off})`,
-    };
-
-
-// Shared mutable return slot — eliminates tuple allocation on every varint read.
-// Safe because the codec is single-threaded.
-let _vr = { p: 0, v: 0 };
-
-
-function readVarint(buf: Uint8Array, pos: number): void {
-    let len = buf.length;
-
-    if (pos >= len) {
-        throw new Error('@esportsplus/data: codec varint read past end of buffer');
+// Builds a function from generated source, or returns null where a Content-Security-Policy forbids
+// that. Callers then keep using their plain loop, which gives the same result more slowly.
+function compile<T>(params: string[], body: string, args: unknown[]): T | null {
+    if (!generating) {
+        return null;
     }
 
-    let b = buf[pos++]!,
-        value = b & 0x7F;
-
-    if (b < 128) { _vr.p = pos; _vr.v = value >>> 0; return; }
-
-    if (pos >= len) {
-        throw new Error('@esportsplus/data: codec varint read past end of buffer');
+    try {
+        return new Function(...params, body)(...args) as T;
     }
+    catch (error) {
+        if (!(error instanceof EvalError)) {
+            throw error;
+        }
 
-    b = buf[pos++]!;
-    value |= (b & 0x7F) << 7;
+        generating = false;
 
-    if (b < 128) { _vr.p = pos; _vr.v = value >>> 0; return; }
-
-    if (pos >= len) {
-        throw new Error('@esportsplus/data: codec varint read past end of buffer');
+        return null;
     }
-
-    b = buf[pos++]!;
-    value |= (b & 0x7F) << 14;
-
-    if (b < 128) { _vr.p = pos; _vr.v = value >>> 0; return; }
-
-    if (pos >= len) {
-        throw new Error('@esportsplus/data: codec varint read past end of buffer');
-    }
-
-    b = buf[pos++]!;
-    value |= (b & 0x7F) << 21;
-
-    if (b < 128) { _vr.p = pos; _vr.v = value >>> 0; return; }
-
-    if (pos >= len) {
-        throw new Error('@esportsplus/data: codec varint read past end of buffer');
-    }
-
-    b = buf[pos++]!;
-    value |= (b & 0x0F) << 28;
-
-    if (b & 0x80) {
-        throw new Error('@esportsplus/data: codec varint exceeds 5 bytes');
-    }
-
-    _vr.p = pos;
-    _vr.v = value >>> 0;
-}
-
-
-function readZigzag(buf: Uint8Array, pos: number): void {
-    readVarint(buf, pos);
-    _vr.v = zigzagDecode(_vr.v);
-}
-
-
-function writeVarint(buf: Uint8Array, pos: number, value: number): number {
-    value = value >>> 0;
-
-    while (value > 0x7F) {
-        buf[pos++] = (value & 0x7F) | 0x80;
-        value >>>= 7;
-    }
-
-    buf[pos++] = value;
-
-    return pos;
-}
-
-
-function writeZigzag(buf: Uint8Array, pos: number, value: number): number {
-    return writeVarint(buf, pos, zigzagEncode(value));
-}
-
-
-function zigzagDecode(n: number): number {
-    return (n >>> 1) ^ -(n & 1);
-}
-
-
-function zigzagEncode(n: number): number {
-    return ((n << 1) ^ (n >> 31)) >>> 0;
 }
 
 
@@ -383,105 +242,20 @@ for (let i = 0, n = TYPED_ARRAY_CTORS.length; i < n; i++) {
 }
 
 
-// Narrowest lossless element width for a plain number[] — returns a TYPED_ARRAY_IDS typeId,
-// or -1 for not-packable. float32 is excluded (lossy for JS doubles), bigint arrays never apply.
-function classifyPackedArray(a: number[]): number {
-    let n = a.length;
-
-    // An empty array carries no width to classify — not-packable, so both consumers route it to
-    // the generic path. Without this guard min/max keep their ±Infinity sentinels and the range
-    // ladder below would leak a spurious uint8 typeId (Infinity >= 0 && -Infinity <= 255).
-    if (n === 0) {
-        return -1;
-    }
-
-    let allInteger = true,
-        max = -Infinity,
-        min = Infinity;
-
-    for (let i = 0; i < n; i++) {
-        let v = a[i]!;
-
-        if (typeof v !== 'number') {
-            return -1;
-        }
-
-        // -0 is an integer to Number.isInteger but its sign only survives float64 — treat it as
-        // non-integer so a -0-bearing array packs losslessly instead of collapsing to +0.
-        if (Number.isInteger(v) && !Object.is(v, -0)) {
-            if (v < min) {
-                min = v;
-            }
-
-            if (v > max) {
-                max = v;
-            }
-        }
-        else {
-            allInteger = false;
-        }
-    }
-
-    if (!allInteger) {
-        return 1;
-    }
-
-    if (min >= 0) {
-        if (max <= 255) {
-            return 5;
-        }
-
-        if (max <= 65535) {
-            return 7;
-        }
-
-        if (max <= 4294967295) {
-            return 8;
-        }
-
-        return 1;
-    }
-
-    if (min >= -128 && max <= 127) {
-        return 2;
-    }
-
-    if (min >= -32768 && max <= 32767) {
-        return 3;
-    }
-
-    if (min >= -2147483648 && max <= 2147483647) {
-        return 4;
-    }
-
-    return 1;
-}
-
-
 export {
-    _vr,
     allocBuf,
     allocUnsafe,
     browser,
     byteLen,
-    classifyPackedArray,
-    codegenDriver,
+    compile,
     copyBuf,
+    decodeUtf8,
     isNode,
     readBI64,
-    readF64,
     readStr,
-    readVarint,
-    readZigzag,
     TYPED_ARRAY_BPE,
     TYPED_ARRAY_CTORS,
     TYPED_ARRAY_IDS,
     writeBI64,
-    writeF64,
     writeUtf8,
-    writeVarint,
-    writeZigzag,
-    zigzagEncode,
 };
-
-export type { CodegenDriver };

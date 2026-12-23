@@ -85,10 +85,10 @@ describe('resolvable', () => {
         let consumerCache = createCache<number, StoredSchema>(Infinity),
             consumer = codec({ cache: consumerCache });
 
-        // The fetch returns a schema whose fields hash to a DIFFERENT key than asked,
-        // so defineSchema registers it elsewhere and the requested hash stays unknown.
+        // The fetch returns keys that hash to something else than what was asked for,
+        // so the entry is not trusted and the requested hash stays unknown.
         let fetch = async (keys: number[]) =>
-            new Map<number, StoredSchema>(keys.map(k => [k, { fields: [{ name: 'z', type: 'string' }], hash: k }]));
+            new Map<number, StoredSchema>(keys.map(k => [k, { hash: k, keys: ['z'] }]));
 
         let producer = codec({ cache: createCache<number, StoredSchema>(Infinity) }),
             buf = producer.encode({ id: 7, name: 'x' }),

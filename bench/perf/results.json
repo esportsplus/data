@@ -1,0 +1,664 @@
+{
+    "baseline": "1f3bee4",
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "node": "v26.8.1",
+    "messages": {
+        "input encode": {
+            "baseline": 0.3084934991520658,
+            "current": 0.13971840659341386,
+            "msgpackr": 0.13209320887745116,
+            "bytes": {
+                "baseline": 25.982421875,
+                "current": 20.412109375,
+                "msgpackr": 17
+            },
+            "speedup": 2.207966055967087
+        },
+        "input decode": {
+            "baseline": 0.020426704078839834,
+            "current": 0.03200512616173261,
+            "msgpackr": 0.051998904209659934,
+            "speedup": 0.6382322624074926
+        },
+        "input extractField": {
+            "baseline": 0.03645825786664895,
+            "current": 0.04474684960107187,
+            "speedup": 0.8147670325773196
+        },
+        "order encode": {
+            "baseline": 0.47783764992178407,
+            "current": 0.23904024285825787,
+            "msgpackr": 0.22632666617461844,
+            "bytes": {
+                "baseline": 49.505859375,
+                "current": 36.4072265625,
+                "msgpackr": 45.46484375
+            },
+            "speedup": 1.9989841217034086
+        },
+        "order decode": {
+            "baseline": 0.06553952376737385,
+            "current": 0.0749739730322987,
+            "msgpackr": 0.08824521422059693,
+            "speedup": 0.8741636746279872
+        },
+        "order extractField": {
+            "baseline": 0.04128989361702695,
+            "current": 0.053422245932246024,
+            "speedup": 0.7728970000511359
+        },
+        "chat encode": {
+            "baseline": 0.4079674940376104,
+            "current": 0.17935719152007637,
+            "msgpackr": 0.1928345002961076,
+            "bytes": {
+                "baseline": 56.8974609375,
+                "current": 51.8974609375,
+                "msgpackr": 49.8974609375
+            },
+            "speedup": 2.2746090668572077
+        },
+        "chat decode": {
+            "baseline": 0.09748121749180977,
+            "current": 0.10141154274933643,
+            "msgpackr": 0.14431857429024952,
+            "speedup": 0.9612438076477997
+        },
+        "chat extractField": {
+            "baseline": 0.03937095140733374,
+            "current": 0.042866780286892205,
+            "speedup": 0.9184489981248388
+        },
+        "nested encode": {
+            "baseline": 0.5669639004746454,
+            "current": 0.3202286219527479,
+            "msgpackr": 0.38979778212659283,
+            "bytes": {
+                "baseline": 67,
+                "current": 40.13671875,
+                "msgpackr": 32.7783203125
+            },
+            "speedup": 1.7704972685368052
+        },
+        "nested decode": {
+            "baseline": 0.11096134479819629,
+            "current": 0.14046279513195437,
+            "msgpackr": 0.10609193209993892,
+            "speedup": 0.7899696477914764
+        },
+        "nested extractField": {
+            "baseline": 0.06536946675127636,
+            "current": 0.12888755596495202,
+            "speedup": 0.5071821423090067
+        },
+        "24 message types, mixed": {
+            "baseline": 0.9447164948453443,
+            "current": 0.2666596435043037,
+            "speedup": 3.5427801613711267
+        },
+        "first message of a new shape": {
+            "baseline": 119.18749999999818,
+            "current": 22.30909090909253,
+            "speedup": 5.342552974734657
+        }
+    },
+    "browser": {
+        "input encode": {
+            "baseline": 0.26927839610819965,
+            "current": 0.13880322158375058,
+            "msgpackr": 0.19149095405437674,
+            "bytes": {
+                "baseline": 25.982421875,
+                "current": 20.412109375,
+                "msgpackr": 17
+            },
+            "speedup": 1.940001053547042
+        },
+        "input decode": {
+            "baseline": 0.039029356528612384,
+            "current": 0.03833957292082685,
+            "msgpackr": 0.05624829892296991,
+            "speedup": 1.0179914264879781
+        },
+        "input extractField": {
+            "baseline": 0.05589973619624805,
+            "current": 0.04891970933011334,
+            "speedup": 1.142683326653334
+        },
+        "order encode": {
+            "baseline": 0.42073216995448587,
+            "current": 0.21552525686608742,
+            "msgpackr": 0.3002145813110568,
+            "bytes": {
+                "baseline": 49.505859375,
+                "current": 36.4072265625,
+                "msgpackr": 45.46484375
+            },
+            "speedup": 1.9521246654441986
+        },
+        "order decode": {
+            "baseline": 0.0967627355712624,
+            "current": 0.08087886978572033,
+            "msgpackr": 0.08787677934539202,
+            "speedup": 1.1963907980863806
+        },
+        "order extractField": {
+            "baseline": 0.06010463644274679,
+            "current": 0.05548149658854448,
+            "speedup": 1.0833275981808477
+        },
+        "chat encode": {
+            "baseline": 0.7789639639638123,
+            "current": 0.18413887224552128,
+            "msgpackr": 0.24258411627723744,
+            "bytes": {
+                "baseline": 56.8974609375,
+                "current": 51.8974609375,
+                "msgpackr": 49.8974609375
+            },
+            "speedup": 4.230307020264477
+        },
+        "chat decode": {
+            "baseline": 0.1424021135010082,
+            "current": 0.12823918873617574,
+            "msgpackr": 0.1404958677686291,
+            "speedup": 1.1104414719432576
+        },
+        "chat extractField": {
+            "baseline": 0.05574136626244041,
+            "current": 0.043876900531236385,
+            "speedup": 1.2704034603072658
+        },
+        "nested encode": {
+            "baseline": 0.9089789254969551,
+            "current": 0.33916771752833547,
+            "msgpackr": 0.3686531088514733,
+            "bytes": {
+                "baseline": 67,
+                "current": 40.13671875,
+                "msgpackr": 32.7783203125
+            },
+            "speedup": 2.680027840270545
+        },
+        "nested decode": {
+            "baseline": 0.12469535415078965,
+            "current": 0.14421449663759353,
+            "msgpackr": 0.10717212337342735,
+            "speedup": 0.8646520083493765
+        },
+        "nested extractField": {
+            "baseline": 0.06970065374469228,
+            "current": 0.12440653754044957,
+            "speedup": 0.5602652008704108
+        },
+        "24 message types, mixed": {
+            "baseline": 1.0040702160492323,
+            "current": 0.2471269976820962,
+            "speedup": 4.062972582788655
+        },
+        "first message of a new shape": {
+            "baseline": 121.24339622641855,
+            "current": 22.405128205131266,
+            "speedup": 5.411412740706886
+        }
+    },
+    "sizes": {
+        "book": {
+            "json": 2123,
+            "json+brotli5": 715,
+            "json+zstd3": 763,
+            "msgpackr": 2367,
+            "baseline": 2821,
+            "baseline compress:true": 2821,
+            "baseline+zstd3": 1566,
+            "current": 328,
+            "current+zstd3": 338,
+            "ratio": 8.600609756097562
+        },
+        "candles": {
+            "json": 914139,
+            "json+brotli5": 149056,
+            "json+zstd3": 167793,
+            "msgpackr": 492907,
+            "baseline": 529981,
+            "baseline compress:true": 566962,
+            "baseline+zstd3": 171244,
+            "current": 55514,
+            "current+zstd3": 55524,
+            "ratio": 9.546799005656231
+        },
+        "entities": {
+            "json": 38930,
+            "json+brotli5": 12280,
+            "json+zstd3": 12142,
+            "msgpackr": 13513,
+            "baseline": 13718,
+            "baseline compress:true": 14718,
+            "baseline+zstd3": 9461,
+            "current": 9343,
+            "current+zstd3": 7777,
+            "ratio": 1.4682650112383602
+        },
+        "prices": {
+            "json": 88808,
+            "json+brotli5": 24231,
+            "json+zstd3": 25882,
+            "msgpackr": 89373,
+            "baseline": 80006,
+            "baseline compress:true": 80006,
+            "baseline+zstd3": 28811,
+            "current": 11356,
+            "current+zstd3": 11366,
+            "ratio": 7.045262416343783
+        },
+        "trades": {
+            "json": 982668,
+            "json+brotli5": 128405,
+            "json+zstd3": 151332,
+            "msgpackr": 454293,
+            "baseline": 494925,
+            "baseline compress:true": 534400,
+            "baseline+zstd3": 147297,
+            "current": 41839,
+            "current+zstd3": 41849,
+            "ratio": 11.829274122230455
+        },
+        "trades, 16 rows": {
+            "json": 1573,
+            "json+brotli5": 304,
+            "json+zstd3": 345,
+            "msgpackr": 729,
+            "baseline": 795,
+            "baseline compress:true": 859,
+            "baseline+zstd3": 468,
+            "current": 198,
+            "current+zstd3": 207,
+            "ratio": 4.015151515151516
+        },
+        "users": {
+            "json": 1720873,
+            "json+brotli5": 251438,
+            "json+zstd3": 288849,
+            "msgpackr": 731683,
+            "baseline": 772380,
+            "baseline compress:true": 771724,
+            "baseline+zstd3": 248753,
+            "current": 140885,
+            "current+zstd3": 126831,
+            "ratio": 5.482343755545303
+        },
+        "BTCUSDT candles (real)": {
+            "json": 2163971,
+            "json+brotli5": 534281,
+            "json+zstd3": 581233,
+            "msgpackr": 930202,
+            "baseline": 910005,
+            "baseline compress:true": 1001867,
+            "baseline+zstd3": 582356,
+            "current": 298674,
+            "current+zstd3": 298692,
+            "ratio": 3.0468169308342876
+        },
+        "BTCUSDT trades (real)": {
+            "json": 1221397,
+            "json+brotli5": 123028,
+            "json+zstd3": 152319,
+            "msgpackr": 519137,
+            "baseline": 580005,
+            "baseline compress:true": 639283,
+            "baseline+zstd3": 126807,
+            "current": 47221,
+            "current+zstd3": 37715,
+            "ratio": 12.282776730691854
+        }
+    },
+    "tables": {
+        "book encode": {
+            "baseline": 4.942598684211038,
+            "baseline+zstd3": 24.279999999998836,
+            "current": 8.630337078652826,
+            "msgpackr": 3.617241379311125,
+            "speedup": 0.572700537553345
+        },
+        "book decode": {
+            "baseline": 5.049050086355223,
+            "baseline+zstd3": 13.508933002478408,
+            "current": 2.464301717700138,
+            "msgpackr": 2.5363673139155845,
+            "speedup": 2.048876584425448
+        },
+        "candles encode": {
+            "baseline": 2163.9666666669655,
+            "baseline+zstd3": 3741.7999999997846,
+            "current": 1182.259999999951,
+            "msgpackr": 2202.6666666667247,
+            "speedup": 1.8303644432418038
+        },
+        "candles decode": {
+            "baseline": 729.4875000000047,
+            "baseline+zstd3": 1095.140000000174,
+            "current": 245.2187500000491,
+            "msgpackr": 481.516666666721,
+            "speedup": 2.9748438893839015
+        },
+        "entities encode": {
+            "baseline": 72.14597701147733,
+            "baseline+zstd3": 116.85555555555362,
+            "current": 59.915624999992666,
+            "msgpackr": 73.32073170732102,
+            "speedup": 1.2041262527343437
+        },
+        "entities decode": {
+            "baseline": 21.188118811881427,
+            "baseline+zstd3": 36.27804878048731,
+            "current": 23.11882845188471,
+            "msgpackr": 35.36797752809087,
+            "speedup": 0.9164875657941964
+        },
+        "prices encode": {
+            "baseline": 85.23620689654841,
+            "baseline+zstd3": 298.0842105263084,
+            "current": 324.1352941176421,
+            "msgpackr": 83.77049180328824,
+            "speedup": 0.26296490522137544
+        },
+        "prices decode": {
+            "baseline": 134.06666666665438,
+            "baseline+zstd3": 202.61034482754096,
+            "current": 38.90189873418191,
+            "msgpackr": 60.09801980196631,
+            "speedup": 3.4462756582329512
+        },
+        "trades encode": {
+            "baseline": 2164.299999999154,
+            "baseline+zstd3": 3725.350000000617,
+            "current": 1591.0666666665445,
+            "msgpackr": 2181.3666666676,
+            "speedup": 1.3602824101227604
+        },
+        "trades decode": {
+            "baseline": 695.888888888779,
+            "baseline+zstd3": 1149.350000000292,
+            "current": 294.53333333343227,
+            "msgpackr": 731.0374999997293,
+            "speedup": 2.3626829636324533
+        },
+        "trades, 16 rows encode": {
+            "baseline": 3.4158910329180747,
+            "baseline+zstd3": 12.193907563024757,
+            "current": 9.39024793388094,
+            "msgpackr": 3.5151644336173766,
+            "speedup": 0.36377005772054255
+        },
+        "trades, 16 rows decode": {
+            "baseline": 1.1029917726250986,
+            "baseline+zstd3": 4.653661202188789,
+            "current": 4.177441077438985,
+            "msgpackr": 1.1562296650719186,
+            "speedup": 0.2640352675665498
+        },
+        "users encode": {
+            "baseline": 3355.550000000221,
+            "baseline+zstd3": 5624.700000000303,
+            "current": 2875.6499999999505,
+            "msgpackr": 3619.699999999284,
+            "speedup": 1.1668840088328827
+        },
+        "users decode": {
+            "baseline": 2039.9333333334653,
+            "baseline+zstd3": 2630.8500000013737,
+            "current": 1114.5199999999022,
+            "msgpackr": 2274.9000000003434,
+            "speedup": 1.8303245642372001
+        },
+        "BTCUSDT candles (real) encode": {
+            "baseline": 3731.599999999162,
+            "baseline+zstd3": 7271.499999998923,
+            "current": 2192.733333333308,
+            "msgpackr": 3538.749999999709,
+            "speedup": 1.701802924811896
+        },
+        "BTCUSDT candles (real) decode": {
+            "baseline": 1455.525000000307,
+            "baseline+zstd3": 2234.9333333331742,
+            "current": 584.7900000000664,
+            "msgpackr": 765.637500000139,
+            "speedup": 2.488970399630879
+        },
+        "BTCUSDT trades (real) encode": {
+            "baseline": 2310.6000000007043,
+            "baseline+zstd3": 3861.4999999990687,
+            "current": 1516.6749999998501,
+            "msgpackr": 2248.2666666667988,
+            "speedup": 1.5234641567909621
+        },
+        "BTCUSDT trades (real) decode": {
+            "baseline": 855.4857142854806,
+            "baseline+zstd3": 1299.924999999348,
+            "current": 341.3823529412826,
+            "msgpackr": 489.9230769232627,
+            "speedup": 2.5059459193329285
+        }
+    },
+    "queries": {
+        "trades: sum one column": {
+            "baseline": 11300.200000001496,
+            "current": 155.68974358971806,
+            "speedup": 72.58153131641342
+        },
+        "trades: ~100 rows by ts range": {
+            "baseline": 8902.500000000146,
+            "current": 56.970000000001164,
+            "speedup": 156.26645602948855
+        },
+        "trades: one row by position": {
+            "baseline": 9749.299999999494,
+            "current": 17.02323651451596,
+            "speedup": 572.7054307026824
+        },
+        "users: sum one column": {
+            "baseline": 28453.700000001845,
+            "current": 166.78333333331668,
+            "speedup": 170.60277805538934
+        },
+        "users: ~100 rows by id range": {
+            "baseline": 27574.000000000524,
+            "current": 217.3125000000482,
+            "speedup": 126.88639631863978
+        },
+        "users: one row by position": {
+            "baseline": 26224.099999999453,
+            "current": 140.3899999999703,
+            "speedup": 186.79464349316189
+        }
+    },
+    "streams": {
+        "game, 5% move, lossless": {
+            "full B": 13718,
+            "changed rows B": 700.8783333333333,
+            "stream B": 124.58666666666667,
+            "vs full": 110.10809075342466,
+            "vs changed": 5.625628745719178,
+            "enc full": 80.64525790360675,
+            "enc changed": 6.932945091432033,
+            "enc stream": 33.323793677194644,
+            "dec full": 25.908319467612614,
+            "dec changed": 2.2209650582008544,
+            "dec stream": 18.526788685405105,
+            "full+deflate B": 334.1533333333333,
+            "changed+deflate B": 246.975
+        },
+        "game, 30% move, lossless": {
+            "full B": 13718,
+            "changed rows B": 4139.031666666667,
+            "stream B": 550.2983333333333,
+            "vs full": 24.928296469490792,
+            "vs changed": 7.521432313987262,
+            "enc full": 75.75990016635834,
+            "enc changed": 27.44326123128017,
+            "enc stream": 66.0482529118979,
+            "dec full": 25.418801996712133,
+            "dec changed": 10.01680532432864,
+            "dec stream": 52.2146422629759,
+            "full+deflate B": 1177.3166666666666,
+            "changed+deflate B": 1370.8883333333333
+        },
+        "game, 30% move, 2 dp": {
+            "full B": 13718,
+            "changed rows B": 4139.031666666667,
+            "stream B": 112.565,
+            "vs full": 121.86736552214276,
+            "vs changed": 36.77014761841306,
+            "enc full": 75.31447587351857,
+            "enc changed": 28.21148086522938,
+            "enc stream": 59.98951747093699,
+            "dec full": 32.47953410974876,
+            "dec changed": 11.06971713808659,
+            "dec stream": 46.51930116482808,
+            "full+deflate B": 1177.3166666666666,
+            "changed+deflate B": 1370.8883333333333
+        },
+        "game, 100% move, 2 dp": {
+            "full B": 13718,
+            "changed rows B": 13718,
+            "stream B": 128.83666666666667,
+            "vs full": 106.47589971798918,
+            "vs changed": 106.47589971798918,
+            "enc full": 86.48652246250786,
+            "enc changed": 87.32928452581368,
+            "enc stream": 83.03227953421111,
+            "dec full": 25.876039933555543,
+            "dec changed": 28.22995008315053,
+            "dec stream": 67.80366056579038,
+            "full+deflate B": 3412.3,
+            "changed+deflate B": 3412.3
+        },
+        "game, 30% steering, lossless": {
+            "full B": 13718,
+            "changed rows B": 4125.948333333334,
+            "stream B": 1508.1116666666667,
+            "vs full": 9.09614341113114,
+            "vs changed": 2.7358374214111025,
+            "enc full": 80.28702163063163,
+            "enc changed": 30.248252911750903,
+            "enc stream": 121.98286189701145,
+            "dec full": 26.98153078210132,
+            "dec changed": 9.907487520808635,
+            "dec stream": 101.26422628951474,
+            "full+deflate B": 2104.37,
+            "changed+deflate B": 2229.6433333333334
+        },
+        "game, 30% steering, 2 dp": {
+            "full B": 13718,
+            "changed rows B": 4125.948333333334,
+            "stream B": 235.02833333333334,
+            "vs full": 58.36743087712829,
+            "vs changed": 17.555110376763086,
+            "enc full": 75.35990016651776,
+            "enc changed": 27.81713810311608,
+            "enc stream": 81.73610648935485,
+            "dec full": 32.69500831953101,
+            "dec changed": 11.201497504137322,
+            "dec stream": 74.22462562388806,
+            "full+deflate B": 2104.37,
+            "changed+deflate B": 2229.6433333333334
+        },
+        "quotes, 5% tick, lossless": {
+            "full B": 27895,
+            "changed rows B": 1410.4583333333333,
+            "stream B": 132.995,
+            "vs full": 209.74472724538518,
+            "vs changed": 10.605348572001454,
+            "enc full": 127.50898502501374,
+            "enc changed": 11.920465890193896,
+            "enc stream": 57.8101497503455,
+            "dec full": 46.012312812033244,
+            "dec changed": 5.945923460890125,
+            "dec stream": 35.0980033277444,
+            "full+deflate B": 655.4483333333334,
+            "changed+deflate B": 535.3433333333334
+        },
+        "quotes, 30% tick, lossless": {
+            "full B": 27895,
+            "changed rows B": 8382.456666666667,
+            "stream B": 689.34,
+            "vs full": 40.4662430730844,
+            "vs changed": 12.160119341205597,
+            "enc full": 141.01014975042287,
+            "enc changed": 55.46472545764711,
+            "enc stream": 162.89201331127273,
+            "dec full": 48.12379367726431,
+            "dec changed": 27.11014975036161,
+            "dec stream": 156.65241264566086,
+            "full+deflate B": 2360.77,
+            "changed+deflate B": 2966.7066666666665
+        }
+    },
+    "bundle": {
+        "codec, baseline": {
+            "gzip": 15030,
+            "minified": 64670
+        },
+        "codec, current": {
+            "gzip": 18667,
+            "minified": 51047
+        },
+        "codec + table + stream": {
+            "gzip": 26587,
+            "minified": 72929
+        },
+        "stream only": {
+            "gzip": 19471,
+            "minified": 51451
+        }
+    },
+    "deterministic": {
+        "inputs": {
+            "2 players": {
+                "codec": 22.495,
+                "codec + deflate": 6.03,
+                "stream": 3.9633333333333334
+            },
+            "8 players": {
+                "codec": 70.33333333333333,
+                "codec + deflate": 15.05,
+                "stream": 7.2716666666666665
+            },
+            "64 players": {
+                "codec": 257.58,
+                "codec + deflate": 108.08833333333334,
+                "stream": 37.49666666666667
+            }
+        },
+        "state": {
+            "float64, exact": {
+                "steering": 1508.1116666666667,
+                "straight": 550.2983333333333
+            },
+            "float32, exact": {
+                "steering": 1505.5316666666668,
+                "straight": 628.4383333333334
+            },
+            "fixed-point integers, 1/65536": {
+                "steering": 521.7933333333333,
+                "straight": 228.16833333333332
+            },
+            "fixed-point integers, 1/1024": {
+                "steering": 338.1483333333333,
+                "straight": 158.09
+            },
+            "rounded to 4 decimals": {
+                "steering": 440.0933333333333,
+                "straight": 197.41
+            },
+            "rounded to 3 decimals": {
+                "steering": 338.31,
+                "straight": 158.72333333333333
+            },
+            "rounded to 2 decimals": {
+                "steering": 235.02833333333334,
+                "straight": 112.565
+            }
+        }
+    }
+}

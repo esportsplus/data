@@ -19,8 +19,8 @@ import { createCache } from '../../../src/sbc/cache';
 import type { StoredSchema } from '../../../src/sbc/cache';
 
 
-function makeSchema(hash: number, fields: string[] = ['a']): StoredSchema {
-    return { fields: fields.map(name => ({ name, type: 'string' })), hash };
+function makeSchema(hash: number, keys: string[] = ['a']): StoredSchema {
+    return { hash, keys };
 }
 
 
@@ -92,8 +92,8 @@ describe('M4a fix — set() overwrites an existing key', () => {
         let retained = cache.get(1);
 
         expect(retained).not.toBe(null);
-        expect(retained!.fields[0]!.name).toBe('second');
-        expect(retained!.fields).toEqual(second.fields);
+        expect(retained!.keys[0]).toBe('second');
+        expect(retained!.keys).toEqual(second.keys);
     });
 
     it('overwriting does not grow the cache beyond its capacity', () => {
@@ -103,12 +103,12 @@ describe('M4a fix — set() overwrites an existing key', () => {
         cache.set(1, makeSchema(1, ['b']));
         cache.set(1, makeSchema(1, ['c']));
 
-        expect(cache.get(1)!.fields[0]!.name).toBe('c');
+        expect(cache.get(1)!.keys[0]).toBe('c');
 
         // Still bounded: a new key evicts the single existing entry.
         cache.set(2, makeSchema(2, ['d']));
 
-        expect(cache.get(2)!.fields[0]!.name).toBe('d');
+        expect(cache.get(2)!.keys[0]).toBe('d');
         expect(cache.get(1)).toBe(null);
     });
 
@@ -125,7 +125,7 @@ describe('M4a fix — set() overwrites an existing key', () => {
         cache.set(3, makeSchema(3, ['c']));
 
         expect(cache.get(1)).not.toBe(null);
-        expect(cache.get(1)!.fields[0]!.name).toBe('new');
+        expect(cache.get(1)!.keys[0]).toBe('new');
         expect(cache.get(2)).toBe(null);
         expect(cache.get(3)).not.toBe(null);
     });

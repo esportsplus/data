@@ -106,21 +106,4 @@ describe('Encodable runtime backstop', () => {
         expect(() => c.encode(/x/ as never)).toThrow('@esportsplus/data: codec unrepresentable value of type RegExp');
         expect(() => c.encode(Promise.resolve() as never)).toThrow('@esportsplus/data: codec unrepresentable value of type Promise');
     });
-
-    it('still encodes null and undefined as tag 0', () => {
-        let c = codec();
-
-        expect(c.encode(null as never)[0]).toBe(0);
-        expect(c.encode(undefined as never)[0]).toBe(0);
-    });
-});
-
-
-describe('decode path is unchanged', () => {
-    it('throws the unknown-tag error for a retired tag', () => {
-        let c = codec();
-
-        expect(() => c.decode(Uint8Array.from([15]))).toThrow('@esportsplus/data: codec unknown tag 15');
-        expect(() => c.decode(Uint8Array.from([16]))).toThrow('@esportsplus/data: codec unknown tag 16');
-    });
 });

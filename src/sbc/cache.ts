@@ -1,6 +1,4 @@
-// Codec2 — SIEVE-evicted bounded cache
-
-import type { FieldSpec } from './types';
+// SIEVE-evicted bounded cache
 
 type Cache<K, V> = {
     clear(): void;
@@ -18,9 +16,10 @@ type CacheEntry<K, V> = {
 
 type SchemaCache = Cache<number, StoredSchema>;
 
+// Everything a peer needs to decode records of one shape: their keys, in the order of the values.
 type StoredSchema = {
-    fields: FieldSpec[];
     hash: number;
+    keys: string[];
 };
 
 

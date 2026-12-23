@@ -125,14 +125,6 @@ describe('sbc encode/decode safety', () => {
         });
     });
 
-    describe('malformed-input decode errors stay intact', () => {
-        it('unknown tag and truncated headers still throw', () => {
-            let c = codec();
-
-            expect(() => c.decode(Uint8Array.from([15]))).toThrow('@esportsplus/data: codec unknown tag');
-            expect(() => c.decode(Uint8Array.from([8, 1, 0, 0, 0]))).toThrow('@esportsplus/data: codec truncated');
-        });
-    });
 
     // encode-growth-signal — overflow no longer rides the RangeError channel: a user RangeError
     // propagates instead of being swallowed by a grow-and-retry catch, and growth still survives.

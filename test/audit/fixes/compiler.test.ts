@@ -10,8 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import sbcPlugin from '../../../src/compiler/sbc';
-import { createValidator, evaluateModule, transformCode, transformRaw, transformWith } from '../../utils';
+import { createValidator, evaluateModule, transformCode, transformRaw } from '../../utils';
 
 
 type Result = { data: unknown; errors?: Array<{ message: string; path: string }>; ok: boolean };
@@ -268,31 +267,6 @@ describe('H7 — validators are no wider than the declared type', () => {
 
 
 describe('M9 — plugin detection resolves the real package binding', () => {
-    it('does not transform an unrelated receiver that merely has defineSchema', () => {
-        let transformed = transformWith([sbcPlugin], `
-            type NotACodec = {
-                defineSchema(fields: { name: string; type: string }[]): number;
-                encode<T>(value: T): Uint8Array;
-            };
-            declare const thing: NotACodec;
-            declare const obj: { name: string };
-            thing.encode<{ name: string }>(obj);
-        `);
-
-        expect(transformed).not.toContain('"schema"');
-    });
-
-    it('transforms a receiver derived from the imported codec factory', () => {
-        let transformed = transformWith([sbcPlugin], `
-            import { codec as codecFactory } from '@esportsplus/data';
-            type Data = { name: string };
-            const codec = codecFactory();
-            declare let d: Data;
-            codec.encode<Data>(d);
-        `);
-
-        expect(transformed).toContain('"schema"');
-    });
 
     it('does not register a brand from a shadowing local that shares the imported alias', () => {
         // The shadow never registers, so the brand is left without a registration at all

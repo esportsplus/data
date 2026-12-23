@@ -132,16 +132,4 @@ describe('compiler coverage', () => {
         expect(() => plugin.renderChunk(`throw new Error("validator.build<T>() ${UNCOMPILED}")`, { fileName: 'app.js' })).toThrow(/app\.js/);
         expect(plugin.renderChunk('let compiled = build_u1.validate;', { fileName: 'app.js' })).toBeNull();
     });
-
-    it('injects codec hints whichever way the codec reached the call', () => {
-        let transform = project({
-                'app.ts': [
-                    "import { codec } from '@esportsplus/data';",
-                    'type Point = { active: boolean; name: string };',
-                    'export let write = (c: ReturnType<typeof codec>, value: Point) => c.encode<Point>(value);'
-                ].join('\n')
-            });
-
-        expect(transform('app.ts')).toContain('schema');
-    });
 });

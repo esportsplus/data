@@ -6,10 +6,10 @@ import cache, { createCache } from '../../src/sbc/cache';
 import { codec } from '../../src/sbc';
 
 
-function makeSchema(hash: number, fields?: string[]): StoredSchema {
+function makeSchema(hash: number, keys?: string[]): StoredSchema {
     return {
-        fields: (fields ?? ['a', 'b']).map(name => ({ name, type: 'string' })),
         hash,
+        keys: keys ?? ['a', 'b'],
     };
 }
 
@@ -71,10 +71,10 @@ describe('SIEVE cache', () => {
         let result = cache.get(900003);
 
         expect(result).not.toBe(null);
-        expect(result!.fields.length).toBe(3);
-        expect(result!.fields[0]!.name).toBe('p');
-        expect(result!.fields[1]!.name).toBe('q');
-        expect(result!.fields[2]!.name).toBe('r');
+        expect(result!.keys.length).toBe(3);
+        expect(result!.keys[0]).toBe('p');
+        expect(result!.keys[1]).toBe('q');
+        expect(result!.keys[2]).toBe('r');
     });
 });
 
@@ -116,7 +116,7 @@ describe('SIEVE cache eviction', () => {
         let survived = cache.get(base);
 
         expect(survived).not.toBe(null);
-        expect(survived!.fields[0]!.name).toBe('updated');
+        expect(survived!.keys[0]).toBe('updated');
         expect(cache.get(base + 1)).toBe(null);
     });
 });

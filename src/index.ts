@@ -15,7 +15,7 @@ const validator: Validator = {
 };
 
 
-export { codec, createAsyncCache, createCache, resolvable, SchemaMissError } from './sbc/index';
+export { codec, createAsyncCache, createCache, resolvable, SchemaMissError, stream, table } from './sbc/index';
 export { validator };
 export * from './types';
 
@@ -23,12 +23,18 @@ export type {
     AsyncCache,
     Cache,
     CodecOptions,
-    DecodeOptions,
     EncodeOptions,
     FieldSpec,
+    Filter,
     PersistentStore,
-    Schema,
+    Predicate,
+    ScanOptions,
     SchemaCache,
-    SchemaRegistry,
     StoredSchema,
+    StreamDecoder,
+    StreamEncodeOptions,
+    StreamEncoder,
+    StreamOptions,
+    Table,
+    TableOptions,
 } from './sbc/index';

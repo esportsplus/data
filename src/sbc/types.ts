@@ -9,12 +9,12 @@ type CodecOptions = {
      * does not isolate them, because a singleton hit skips the store lookup.
      */
     cache?: SchemaCache;
-    compress?: boolean;
+    /**
+     * Most values a single table or column inside a message may expand to when decoding (default 2^24).
+     * Lower it on servers that decode messages from untrusted clients.
+     */
+    maxCells?: number;
     store?: PersistentStore;
-};
-
-type DecodeOptions = {
-    schema?: number | FieldSpec[];
 };
 
 // Recursive constraint for encode/computeSize, applied as `value: T & Encodable<T>`
@@ -42,7 +42,7 @@ type Encodable<T> =
                         : never;
 
 // `Exclude<ArrayBufferView, DataView>` deliberately drops DataView: the runtime
-// (tagged.ts encodeSbc) routes ArrayBufferView through the typed-array branch only
+// (encode.ts writeValue) routes ArrayBufferView through the typed-array branch only
 // when it is NOT a DataView, and rejects DataView as an unrepresentable value. The
 // type must not admit what the runtime refuses.
 type EncodablePrimitive =
@@ -56,6 +56,10 @@ type EncodablePrimitive =
     | undefined;
 
 type EncodeOptions = {
+    /**
+     * Checks the value against these field types, or against a schema returned by `defineSchema`,
+     * and throws when it does not match. Nullable fields the value lacks are sent as null.
+     */
     schema?: number | FieldSpec[];
     /**
      * When `true`, returns a live `subarray` alias of the internal encode buffer
@@ -82,10 +86,5 @@ type PersistentStore = {
     set(hash: number, schema: StoredSchema): void;
 };
 
-type SchemaRegistry = {
-    byNameHash: Map<number, import('./codegen').Schema[]>;
-    schemas: Map<number, import('./codegen').Schema>;
-};
 
-
-export type { CodecOptions, DecodeOptions, Encodable, EncodeOptions, FieldSpec, PersistentStore, SchemaRegistry };
+export type { CodecOptions, Encodable, EncodeOptions, FieldSpec, PersistentStore };

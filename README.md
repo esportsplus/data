@@ -1,15 +1,16 @@
 # @esportsplus/data
 
-TypeScript validation and binary encoding. Validators are generated at compile time. The binary codec (SBC) works at runtime with optional compile-time optimization.
+TypeScript validation and binary encoding. Validators are generated at compile time. The binary codec (SBC) works at runtime and needs no compiler.
 
 ## Features
 
 - **Compile-Time Validators**: Type-safe validation functions generated from TypeScript types
 - **Runtime Binary Codec**: Encode/decode any JS value to compact binary — no compiler required
-- **Compile-Time Codec Optimization**: Optional type hints skip runtime inference for known shapes
 - **Custom Validators**: Add sync/async validation logic
 - **Branded Type Validators**: Register validators for branded types
-- **Schema Pre-Registration**: Define schemas upfront with `defineSchema` for known object shapes
+- **Schema Checks**: Declare field types with `defineSchema` and reject values that do not match before they are sent
+- **Columnar Tables**: Store blocks of records 3–12x smaller than one by one, and read single columns, rows or ranges without decoding the rest
+- **Delta Streams**: Send live state (game entities, quotes) as per-client deltas
 - **Persistent Schema Store**: Share schemas across codec instances or persist to storage
 - **Deferred Schema Resolution**: Resolve decode-time schema misses over I/O by pairing `resolvable` with an async batch-fetch cache
 
@@ -21,7 +22,7 @@ npm install @esportsplus/data
 
 ## Binary Codec (SBC)
 
-High-performance binary codec with JIT-compiled per-shape encode/decode. Works at runtime without a compiler — schemas are inferred from values on first encode.
+High-performance binary codec with JIT-compiled per-shape encode/decode. Works at runtime without a compiler. There is one format and nothing to configure: small values, records and lists each get the most compact layout that suits them.
 
 ```typescript
 import { codec } from '@esportsplus/data';
@@ -66,121 +67,183 @@ c.encode({
 c.encode(new Uint8Array([0xFF, 0x00]));
 c.encode(new Float64Array([1.1, 2.2]));
 
-// Map and Set are NOT encodable — encode() throws a `Codec2:` error for both
+// Map and Set are NOT encodable — encode() throws for both
 // c.encode(new Map([['key', 'value']])); // throws
 // c.encode(new Set([1, 2, 3]));          // throws
 ```
 
 ### Wire Format
 
-| Value Type | Tag | Wire Format |
-|------------|-----|-------------|
-| `null` / `undefined` | 0 | Tag only |
-| `boolean` | 1/2 | Tag only (1=false, 2=true) |
-| `uint8` (0–255) | 3 | 1 byte |
-| `float64` | 4 | 8 bytes |
-| `string` | 5 | u32 length + UTF-8 |
-| `Uint8Array` | 6 | u32 length + raw bytes (decodes to a fresh copy, never a view into the source buffer) |
-| `Array` | 7 | u32 count + tagged elements |
-| `object` | 8 | u32 hash + u32 length + compiled fields |
-| `int64` | 9 | 8 bytes |
-| `Date` | 10 | f64 (timestamp) |
-| `int32` | 11 | 4 bytes |
-| packed `number[]` | 12 | u8 typeId + u32 byteLen + raw little-endian elements |
-| typed array | 17 | u8 typeId + u32 byteLen + raw bytes |
-| compressed object | 18 | u32 hash + u32 length + packed fields |
+Every value describes itself. The first byte says what follows, and often holds the value too:
 
-Tag 12 is an internal encoder optimization for a plain JS `Array` whose every element is a number:
-the classifier picks the narrowest lossless element width (uint8/int8/uint16/int16/uint32/int32/
-float64) and packs the elements at that width, decoding back to a plain `number[]` — not a typed
-array. A real `Uint8Array[]` (array of `Uint8Array` instances) encodes as tag 7 (`Array`) with each
-element as a tag-6 `Uint8Array`. `Map` and `Set` have no wire tag: they are not encodable (see
-below).
+| First byte | Value | Then |
+|------------|-------|------|
+| `00`–`7F` | integer 0–127 | |
+| `80`–`BF` | string of 0–63 bytes | UTF-8 |
+| `C0` / `C1` / `C2` | `null` / `false` / `true` | |
+| `C3` | longer string | varint length + UTF-8 |
+| `C4` | `Uint8Array` | varint length + bytes |
+| `C5` | other typed array | u8 type + varint length + bytes |
+| `C6` | `bigint` within ±2^53 | number |
+| `C7` / `C8` | float64 / float32 | 8 / 4 bytes |
+| `C9` | array | varint count + values |
+| `CA` | record | u32 shape hash + values |
+| `CB` | list of records of one shape | varint count + u32 shape hash + values |
+| `CC` | `Date` | number |
+| `CD` | list of records, stored by column | varint length + table |
+| `CE` | integer -1 to -256 | u8 |
+| `CF` | list of values, stored as one column | varint length + column |
+| `D0` | integer 128–383 | u8 |
+| `D1`–`D5` | larger integers | 2, 3, 4, 6 or 7 bytes |
+| `D6`–`FD` | decimals with 1–8 places | 1, 2, 3, 4 or 6 bytes |
+| `FF` | other `bigint`; a record with its keys written out | |
 
-`undefined` values and array holes both encode as tag 0 (`null`) and decode back as `null`, never
-`undefined`. A value with no representable tag (`Map`, `Set`, a function, a symbol, a class
-instance) throws a `Codec2:` error from `encode()`.
+- A **shape** is the sorted list of a record's keys, and its hash stands in for them on the wire. Types
+  are not part of it, so records with the same keys share one shape whatever their values are. The
+  receiver has to know the shape; see [Sharing Shapes](#sharing-shapes).
+- A decimal such as `4711.25` is stored as the integer `471125` and a scale of two, but only when that
+  restores exactly the same number. Every number round-trips bit for bit.
+- Lists of 16 or more records or values are stored by column when that is smaller.
+- `undefined` and array holes decode as `null`. A value with no representation (`Map`, `Set`, a
+  function, a symbol, a class instance) makes `encode()` throw, as does one that contains itself or is
+  nested more than 64 levels deep.
+- A decoded `Uint8Array` is a copy, never a view into the source buffer.
+- `decode` throws if bytes are left over after the value. That catches most corrupted messages.
 
-### Schema Pre-Registration
+Data written by 0.15 and earlier cannot be read.
 
-For known object shapes, pre-register schemas with `defineSchema` to skip runtime inference:
+### Schema Checks
+
+`defineSchema` declares the fields of a record and returns a hash that identifies the declaration.
+Pass it to `encode` to check a value before it is sent:
 
 ```typescript
 let c = codec();
 
-// Returns a hash identifying this schema
-let hash = c.defineSchema([
+let player = c.defineSchema([
     { name: 'active', type: 'boolean' },
     { name: 'age', type: 'uint8' },
+    { name: 'bio', nullable: true, type: 'string' },
     { name: 'name', type: 'string' },
 ]);
 
-// Objects matching this shape use the pre-registered schema
-let buf = c.encode({ name: 'Alice', age: 30, active: true });
-let obj = c.decode(buf);
+c.encode({ active: true, age: 30, name: 'Alice' }, { schema: player });   // `bio` is sent as null
+c.encode({ active: true, age: 300, name: 'Alice' }, { schema: player });  // throws: 300 is not a uint8
 ```
 
-A declared schema is honored for every object whose keys AND value types match — not only the
-first shape the codec happens to see — so pre-registering ahead of the first `encode()` call
-guarantees the fast path regardless of call order.
+The fields can also be passed inline: `c.encode(value, { schema: [{ name: 'id', type: 'uint32' }] })`.
 
-Field names are arbitrary non-empty strings — hyphens, dots, spaces, and unicode are all allowed
-(e.g. `prompt-stash`, `a.b`, `日本`), up to 65535 UTF-8 bytes — and keys are matched by exact string.
+- The value must have exactly the declared fields. Undeclared ones are rejected rather than dropped.
+  Only nullable fields may be missing.
+- An unknown hash throws; the codec never falls back to encoding unchecked.
+- The check does not change the format, and decoding does not need the schema. It costs time, so use it
+  where the types are not already guaranteed.
+- Declaring a schema also registers its shape, so it is part of `serializeRegistry()` before the first
+  message is sent.
 
 #### Field Types
 
-| Type | Description |
+| Type | Accepts |
 |------|-------------|
+| `array` | any array |
+| `array<T>` | array whose elements are all `T` (e.g. `array<uint8>`) |
 | `boolean` | true/false |
-| `uint8` | 0–255 |
-| `uint16` | 0–65535 |
-| `uint32` | 0–4294967295 |
+| `bytes` | `Uint8Array` |
+| `date` | `Date` |
+| `float64` | any number |
 | `int8` | -128–127 |
 | `int16` | -32768–32767 |
 | `int32` | -2147483648–2147483647 |
-| `float64` | 64-bit float |
-| `int64` | 64-bit signed |
-| `string` | UTF-8 string |
-| `bytes` | Raw bytes (Uint8Array) |
-| `date` | Date object (stored as f64) |
-| `array` | Generic array |
-| `array<T>` | Typed array (e.g. `array<uint8>`) |
-| `object(hash)` | Nested object referencing another schema |
-| `typedarray` | TypedArray (Float32Array, etc.) |
-| `mixed` | Any value (tagged encoding) |
+| `int64` | `bigint` within 64 bits |
+| `mixed` | any value |
+| `object` | any plain object |
+| `object(hash)` | object that matches another schema |
+| `string` | string |
+| `typedarray` | any typed array |
+| `uint8` | 0–255 |
+| `uint16` | 0–65535 |
+| `uint32` | 0–4294967295 |
 
-Nullable fields:
+### Limits for Untrusted Input
 
-```typescript
-c.defineSchema([
-    { name: 'bio', nullable: true, type: 'string' },
-    { name: 'id', type: 'uint32' },
-]);
-```
-
-### Compression
-
-Enable compression for schemas with boolean, float64, or integer fields:
+A few bytes can describe a very large list, so decoding stops at `maxCells` values per list (rows ×
+columns, default 2^24). Lower it on servers that decode messages from untrusted clients:
 
 ```typescript
-let c = codec({ compress: true });
-
-// Booleans are bit-packed, numerics use fixed-width encoding
-let buf = c.encode({ a: true, b: false, c: true, score: 99.5 });
+let c = codec({ maxCells: 100_000 });
 ```
+
+### Columnar Tables
+
+For stored blocks of records — trades, candles, event logs — use `table` directly. A table is
+self-describing: it needs no codec, cache or schema store to read back.
+
+```typescript
+import { table } from '@esportsplus/data';
+
+let buf = table.encode(trades);
+let t = table.open<Trade>(buf);
+
+t.bounds('ts');                  // [min, max] without decoding the column
+t.column('symbol');              // any column as an array
+t.length;                        // number of rows
+t.names;                         // column names
+t.numbers('price');              // Float64Array of one column
+t.row(42);                       // one row
+t.rows();                        // everything
+
+t.scan({
+    limit: 100,
+    select: ['price', 'ts'],
+    where: { symbol: 'BTC-USD', ts: { max: to, min: from } },
+});
+```
+
+`where` takes an exact value or an inclusive `{ min, max }`. Number and date columns keep the range
+of every 1024-row block, so blocks that cannot match are skipped: filters on sorted columns such as
+a timestamp are the fast case. `numbers(name, into)` reuses a `Float64Array` you pass in.
+
+`codec().encode(rows)` writes the same bytes for a list this large, so `table.open` reads those too, and
+`codec().decode` reads a table. Use `table` when you want to read parts of a block.
+
+### Delta Streams
+
+For state that is sent over and over — every entity 30 times a second, a quote board — `stream`
+keeps the last frame on both ends and sends only what the receiver could not have predicted.
+
+```typescript
+import { stream } from '@esportsplus/data';
+
+// Server: one encoder per client, or one per room if every client gets every frame
+let tx = stream.encoder<Entity>({ key: 'id', precision: { x: 2, y: 2 } });
+
+socket.send(tx.encode(world)); // always pass the full current state
+
+// Client
+let rx = stream.decoder<Entity>();
+
+socket.onmessage = (e) => render(rx.decode(new Uint8Array(e.data))); // full current state
+```
+
+- Frames depend on the ones before them. Use an ordered, reliable channel (WebSocket, TCP), and
+  never drop a frame once it is encoded: under backpressure, skip calling `encode` instead.
+- `decode` throws if a frame is missing. Reconnect, or have the server send
+  `tx.encode(world, { keyframe: true })`: a self-contained frame, also used when a client joins a
+  shared stream.
+- `precision` is the number of decimal places to keep, and the only lossy setting. Everything else,
+  including any number without a `precision`, arrives bit for bit.
+- In a deterministic (lockstep or rollback) game, leave `precision` unset: rounded state would make peers
+  drift apart. Send inputs through a stream each tick, and state only for joins, resyncs and replays.
+- Rows that did not change are the same objects as in the previous result, so `===` tells a renderer
+  what to update. Treat decoded rows as read-only.
+- `stream.decoder({ maxRows })` limits what a frame from an untrusted peer can allocate.
 
 ### Field Extraction
 
-Read a single field from an encoded buffer without full decode:
+Read a single field of an encoded record without decoding the rest:
 
 ```typescript
 let c = codec();
-
-c.defineSchema([
-    { name: 'active', type: 'boolean' },
-    { name: 'age', type: 'uint8' },
-    { name: 'name', type: 'string' },
-]);
 
 let buf = c.encode({ name: 'Alice', age: 30, active: true });
 
@@ -188,41 +251,42 @@ c.extractField(buf, 'age');    // 30
 c.extractField(buf, 'name');   // 'Alice'
 ```
 
-### Schema Serialization
+Fields before the requested one are skipped, not decoded. It pays off when those or the requested one
+are large; for a small message, `decode` is about as fast.
 
-Persist and restore the schema registry:
+### Sharing Shapes
+
+Records refer to their shape by hash, so whoever decodes them needs the key list. Codecs in one
+process share shapes already. Across processes, do one of the following.
+
+Send the shapes up front, for example when a client connects:
 
 ```typescript
-let c1 = codec();
+// Server
+socket.send(server.serializeRegistry());
 
-c1.defineSchema([
-    { name: 'id', type: 'uint32' },
-    { name: 'name', type: 'string' },
-]);
-
-// Serialize registry to binary
-let registryData = c1.serializeRegistry();
-
-// Restore on another codec instance
-let c2 = codec();
-
-c2.deserializeRegistry(registryData);
+// Client
+client.deserializeRegistry(new Uint8Array(event.data));
 ```
 
-### Persistent Store
-
-Share schemas across codec instances via a custom store:
+Keep them next to stored data, which is what a database needs:
 
 ```typescript
-let store = new Map<number, { fields: FieldSpec[]; hash: number }>();
+let shapes = new Map<number, StoredSchema>(); // { hash, keys }; replace with your database
 
 let c = codec({
     store: {
-        get: (hash) => store.get(hash) ?? null,
-        set: (hash, schema) => store.set(hash, schema),
+        get: (hash) => shapes.get(hash) ?? null,
+        set: (hash, shape) => shapes.set(hash, shape),
     }
 });
 ```
+
+Or fetch them when they are first needed; see [Resolving Decode Misses](#resolving-decode-misses).
+Tables and streams carry their own keys and need none of this.
+
+A codec registers up to 1,024 shapes. Records with further ones are written with their keys, so using
+data as keys (`{ [userId]: score }`) costs space but keeps working.
 
 ### Schema Cache
 
@@ -256,7 +320,7 @@ type SchemaCache = Cache<number, StoredSchema>;
 
 ### Resolving Decode Misses
 
-`decode()` throws a `SchemaMissError` when it meets a tag-8/18 object whose schema hash is unknown
+`decode()` throws a `SchemaMissError` when it meets a record whose shape hash is unknown
 to the registry, cache, and store. The error carries the unresolved hash on `.hash`, so a resolver
 can fetch the shape and retry instead of matching the message string.
 
@@ -303,37 +367,6 @@ let decode = resolvable(c, schemas);
 let value = await decode(buffer);
 ```
 
-### Schema Hints (Encode/Decode)
-
-Pass schema hints to skip runtime matching:
-
-```typescript
-let c = codec();
-
-let hash = c.defineSchema([
-    { name: 'x', type: 'float64' },
-    { name: 'y', type: 'float64' },
-]);
-
-// Hint by hash — skips WeakMap lookup, matchSchema, inferAndRegister
-let buf = c.encode({ x: 1.5, y: 2.5 }, { schema: hash });
-let pt = c.decode(buf, { schema: hash });
-
-// Hint by field specs — auto-registers if not already defined
-let buf2 = c.encode({ x: 3, y: 4 }, {
-    schema: [{ name: 'x', type: 'float64' }, { name: 'y', type: 'float64' }]
-});
-```
-
-An unknown schema hash — one never `defineSchema`'d or restored via `deserializeRegistry` —
-throws `@esportsplus/data: codec unknown schema hash <n>` rather than silently falling back to
-inference.
-
-An explicit schema is a strict contract: the value must carry exactly the declared fields. A value
-with an own-property the schema never declared is rejected with
-`@esportsplus/data: codec unexpected field '<name>' not in schema` (a dotted path is used for nested
-references, e.g. `child.y`) instead of silently dropping it. Declared nullable fields may be absent.
-
 ### View Mode (Zero-Copy Encode)
 
 Return a subarray of the internal buffer instead of copying:
@@ -350,48 +383,77 @@ let view2 = c.encode({ x: 1 }, { view: true });
 
 ### Computing Encoded Size
 
-`computeSize(value)` returns the exact encoded byte length, without encoding. It is total over
-`encode`'s domain: for every value `encode()` accepts, `computeSize(value) === encode(value).length`
-— primitives (`null`, `boolean`, `number`, `bigint`, `string`, `Date`, `Uint8Array`), every other
-`TypedArray`, arrays (packed and generic), and plain objects (registered or inferred, nested and
-nullable fields included), under both uncompressed and compressed (`{ compress: true }`) codecs.
+`computeSize(value)` returns exactly `encode(value).length`, and throws the same error for every value
+`encode()` rejects. The size depends on the data, so it costs about as much as encoding: if you need
+the bytes as well, call `encode` once and read its `length`.
 
 ```typescript
 let c = codec();
 
-c.computeSize({ name: 'Alice', age: 30 }); // exact byte length, no encode() call
-c.computeSize([1, 2, 3]);                  // exact byte length
-c.computeSize(new Float32Array(3));        // exact byte length
-```
-
-For every value `encode()` rejects, `computeSize` throws the SAME `Codec2:` error `encode()` would
-throw — `Map`, `Set`, `RegExp`, class instances, functions, symbols, and out-of-int64 `bigint`
-values are all non-encodable and raise rather than returning a bogus number.
-
-```typescript
-c.computeSize(new Map()); // throws: Codec2: unrepresentable value of type Map
+c.computeSize({ name: 'Alice', age: 30 });
+c.computeSize(new Map()); // throws: @esportsplus/data: codec unrepresentable value of type Map
 ```
 
 ### Codec API Reference
 
-```typescript
-function codec(options?: CodecOptions): SbcCodec;
+Everything here is exported from `@esportsplus/data`, except `Codec`, which only names what `codec()`
+returns.
 
-type CodecOptions = {
-    cache?: SchemaCache;
-    compress?: boolean;
-    store?: PersistentStore;
+```typescript
+class SchemaMissError extends Error {
+    readonly hash: number;
+}
+
+function codec(options?: CodecOptions): Codec;
+
+function createAsyncCache<K, V>(cache: Cache<K, V>, fetch: (keys: K[]) => Promise<Map<K, V>>): AsyncCache<K, V>;
+
+function createCache<K = number, V = StoredSchema>(maxSize?: number): Cache<K, V>;
+
+function resolvable(codec: Pick<Codec, 'decode'>, schemas: AsyncCache<number, StoredSchema>): <T = unknown>(buffer: Uint8Array) => Promise<T>;
+
+const stream: {
+    decoder<T>(options?: { maxRows?: number }): StreamDecoder<T>;
+    encoder<T extends object>(options: StreamOptions<T>): StreamEncoder<T>;
 };
 
-type SbcCodec = {
+const table: {
+    encode<T extends object>(rows: readonly T[]): Uint8Array;
+    open<T = Record<string, unknown>>(buffer: Uint8Array, options?: TableOptions): Table<T>;
+};
+```
+
+```typescript
+type AsyncCache<K, V> = {
+    all(keys: readonly K[]): Promise<Map<K, V>>;
+};
+
+type Cache<K, V> = {
+    clear(): void;
+    get(key: K): V | null;
+    set(key: K, value: V): void;
+};
+
+type Codec = {
     computeSize(value: unknown): number;
-    decode(buffer: Uint8Array, lengthOrOptions?: number | DecodeOptions): unknown;
-    decodeAt(buffer: Uint8Array, offset: number): unknown;
+    decode<T = unknown>(buffer: Uint8Array, length?: number): T;
+    decodeAt<T = unknown>(buffer: Uint8Array, offset: number): T;
     defineSchema(fields: FieldSpec[]): number;
     deserializeRegistry(data: Uint8Array): void;
     encode(value: unknown, viewOrOptions?: boolean | EncodeOptions): Uint8Array;
-    extractField(buffer: Uint8Array, fieldName: string): unknown;
+    extractField<T = unknown>(buffer: Uint8Array, fieldName: string): T;
     serializeRegistry(): Uint8Array;
+};
+
+type CodecOptions = {
+    cache?: SchemaCache;
+    maxCells?: number;
+    store?: PersistentStore;
+};
+
+type EncodeOptions = {
+    schema?: number | FieldSpec[];
+    view?: boolean;
 };
 
 type FieldSpec = {
@@ -400,56 +462,60 @@ type FieldSpec = {
     type: string;
 };
 
-type DecodeOptions = {
-    schema?: number | FieldSpec[];
-};
-
-type EncodeOptions = {
-    schema?: number | FieldSpec[];
-    view?: boolean;
-};
+type Filter = Record<string, Predicate>;
 
 type PersistentStore = {
     get(hash: number): StoredSchema | null;
     set(hash: number, schema: StoredSchema): void;
 };
+
+type Predicate = bigint | boolean | Date | number | string | { max?: Bound; min?: Bound }; // Bound: bigint | Date | number
+
+type ScanOptions = {
+    limit?: number;
+    select?: string[];
+    where?: Filter;
+};
+
+type SchemaCache = Cache<number, StoredSchema>;
+
+type StoredSchema = {
+    hash: number;
+    keys: string[];
+};
+
+type StreamDecoder<T> = {
+    decode(frame: Uint8Array): T[];
+};
+
+type StreamEncodeOptions = {
+    keyframe?: boolean;
+};
+
+type StreamEncoder<T> = {
+    encode(rows: readonly T[], options?: StreamEncodeOptions): Uint8Array;
+};
+
+type StreamOptions<T> = {
+    key: keyof T & string;
+    precision?: Record<string, number>;
+};
+
+type Table<T> = {
+    bounds(name: keyof T & string): [number, number] | null;
+    column<K extends keyof T & string>(name: K): T[K][];
+    readonly length: number;
+    readonly names: string[];
+    numbers(name: keyof T & string, into?: Float64Array): Float64Array;
+    row(index: number): T;
+    rows(): T[];
+    scan(options?: ScanOptions): T[];
+};
+
+type TableOptions = {
+    maxCells?: number;
+};
 ```
-
-### Compile-Time Optimization (Optional)
-
-When using the compiler plugin, type-parameterized `encode<T>()` and `decode<T>()` calls on a
-codec (any receiver whose type carries a `defineSchema` method) are transformed to inject schema
-hints automatically — but only under a **parity-or-omit** rule: a hint is injected only when
-every property of `T` is *width-determinate*, meaning its static type always resolves to the same
-field type the runtime inferrer would assign to every value it admits. A single non-determinate
-property makes the WHOLE call hint-free rather than shipping a hint that could diverge from
-runtime inference. An unbranded `number` is never determinate (its width depends on the runtime
-value); `Map`, `Set`, `Promise`, `RegExp`, `WeakMap`, and `WeakSet` fields are never determinate
-either (they aren't encodable — see Wire Format). `string`, `boolean`, `bigint`, `Date`,
-`Uint8Array`, other typed arrays, nested objects, and branded `uint8` numbers ARE supported hint
-sources.
-
-```typescript
-type Point = { x: number; y: number };
-
-// x/y are plain `number` — non-determinate — so this call is left UNCHANGED by the compiler:
-c.encode<Point>({ x: 1, y: 2 });
-```
-
-```typescript
-type Event = { name: string; active: boolean };
-
-// Before (source):
-c.encode<Event>({ name: 'login', active: true });
-
-// After (compiled) — every field is determinate, so a hint is injected:
-c.encode({ name: 'login', active: true }, { schema: [{ name: 'active', type: 'boolean' }, { name: 'name', type: 'string' }] });
-```
-
-Because parity-or-omit never ships a hint that could diverge from runtime inference, "identical
-behavior" is now literally true: a hinted call and its uncompiled equivalent always produce the
-same bytes. Without the compiler, the codec infers the schema from the value's runtime types —
-identical behavior, one extra inference step on first encounter.
 
 ## Validators (Compile-Time)
 
@@ -708,11 +774,11 @@ README documents by name:
 
 | Validator | Description |
 |-----------|-------------|
-| `min(n)` | Minimum value/length |
 | `max(n)` | Maximum value/length |
+| `min(n)` | Minimum value/length |
+| `normalize()` / `.nfd()` / `.nfkc()` / `.nfkd()` | Asserts the string is already Unicode-normalized in the given form (does not normalize it) |
 | `range(min, max)` | Value/length between min and max |
 | `trim()` | **Transformer** — trims leading/trailing whitespace and returns the trimmed string; lives at `@esportsplus/data/transformers` (not `/validators`) |
-| `normalize()` / `.nfd()` / `.nfkc()` / `.nfkd()` | Asserts the string is already Unicode-normalized in the given form (does not normalize it) |
 
 A config function can be either an **assertion** or a **transformer**:
 
@@ -877,6 +943,10 @@ function build<T, TErrors extends ErrorMessages<T> = {}>(
     config?: ValidatorConfig<T>
 ): Schema<T>;
 
+function set<T extends BrandBase>(
+    fn: (value: T, errors: ErrorType) => void | Promise<void>
+): void;
+
 function toJsonSchema<T>(config?: ValidatorConfig<T>): JsonSchema;
 
 type Schema<T> = {
@@ -887,17 +957,11 @@ type Schema<T> = {
 type ValidatorFn<T> = (input: unknown) => ValidationResult<T> | Promise<ValidationResult<T>>;
 ```
 
-```typescript
-function set<T extends BrandBase>(
-    fn: (value: T, errors: ErrorType) => void | Promise<void>
-): void;
-```
-
 Built-in validators (imported from `@esportsplus/data/validators`, not the package root):
 
 ```typescript
-function min(value: number, message?: string): ValidatorFunction<unknown>;
 function max(value: number, message?: string): ValidatorFunction<unknown>;
+function min(value: number, message?: string): ValidatorFunction<unknown>;
 function range(min: number, max: number, message?: string): ValidatorFunction<unknown>;
 ```
 
@@ -1066,4 +1130,4 @@ assertNoResidue('build'); // throws, naming file:line:col, if a validator.* call
 
 - TypeScript >= 5.0
 - **Validators**: Build tool with transformer support (Vite or ts-patch)
-- **Binary Codec**: No build tool required — works at runtime. Compiler plugin is an optional optimization.
+- **Binary Codec**: No build tool required — works at runtime

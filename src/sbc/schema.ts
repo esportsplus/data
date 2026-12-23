@@ -1,90 +1,86 @@
-import { FIELD_SIZES, FNV_OFFSET, FNV_PRIME, KNOWN_TYPES, WIRE_VERSION } from './constants';
-import { compileSchema } from './codegen';
-import { byteLen, readBI64, readF64 } from './platform';
+// Contracts — the types a caller declares for a record, checked before encoding.
+//
+// Values describe themselves on the wire, so the types are neither sent nor needed to decode. A
+// contract rejects bad data where it is produced, and pins the keys: a nullable field the value
+// lacks is sent as null, so every record of the contract has the shape a peer was told about.
 
-import type { SchemaCache } from './cache';
-import type { FieldDef, ParsedType, Schema, SbcHelpers } from './codegen';
-import type { FieldSpec, PersistentStore, SchemaRegistry } from './types';
+import { INT64_MIN, INT64_OVERFLOW } from './constants';
+import { isPlain } from './values';
 
-
-// FNV-1a mixed with a 32-bit length prefix before every string. Length-prefixing makes the
-// hash input unambiguous: field names are arbitrary JS strings, so a delimiter byte (the old
-// 0xFF/0xFE scheme) could be smuggled into a name and collide `['a','b']` with
-// `['a\u00ffuint8\u00feb']`. Mixing WIRE_VERSION in retires every pre-v2 hash domain.
-function hashString(h: number, s: string): number {
-    let n = s.length,
-        i = 0;
-
-    h ^= WIRE_VERSION;
-    h = Math.imul(h, FNV_PRIME);
-
-    for (let k = 0; k < 4; k++) {
-        h ^= (n >>> (k * 8)) & 0xFF;
-        h = Math.imul(h, FNV_PRIME);
-    }
-
-    for (; i < n; i++) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, FNV_PRIME);
-    }
-
-    return h;
-}
+import type { FieldSpec } from './types';
 
 
-function computeShapeHash(keys: string[], types: string[]): number {
-    let h = FNV_OFFSET;
+type Contract = {
+    fields: Field[];
+    hash: number;
+    specs: FieldSpec[];
+};
 
-    for (let i = 0, n = keys.length; i < n; i++) {
-        h = hashString(h, keys[i]!);
-        h = hashString(h, types[i]!);
-    }
+type Field = Type & {
+    name: string;
+    nullable: boolean;
+};
 
-    return h >>> 0;
-}
+type ResolveRef = (hash: number) => Contract | undefined;
+
+type Row = Record<string, unknown>;
+
+type Type = {
+    element?: Type;
+    ref?: number;
+    type: string;
+};
 
 
-function computeNameHash(keys: string[]): number {
-    let h = FNV_OFFSET;
+const INT_RANGE: Record<string, [number, number]> = {
+    int16: [-32768, 32767],
+    int32: [-2147483648, 2147483647],
+    int8: [-128, 127],
+    uint16: [0, 65535],
+    uint32: [0, 4294967295],
+    uint8: [0, 255],
+};
 
-    for (let i = 0, n = keys.length; i < n; i++) {
-        let k = keys[i]!;
+const TYPES = new Set([
+    'array', 'boolean', 'bytes', 'date', 'float64', 'int16', 'int32', 'int64', 'int8',
+    'mixed', 'object', 'string', 'typedarray', 'uint16', 'uint32', 'uint8',
+]);
 
-        for (let j = 0, m = k.length; j < m; j++) {
-            h ^= k.charCodeAt(j);
-            h = Math.imul(h, FNV_PRIME);
+
+function createContract(specs: readonly FieldSpec[]): Contract {
+    let fields: Field[] = [],
+        sorted = specs.map((spec) => ({ ...spec })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+
+    for (let i = 0, n = sorted.length; i < n; i++) {
+        let { name, nullable, type } = sorted[i]!;
+
+        if (i > 0 && name === sorted[i - 1]!.name) {
+            throw new Error("@esportsplus/data: codec schema declares field '" + name + "' twice");
         }
 
-        h ^= 0xFF;
-        h = Math.imul(h, FNV_PRIME);
+        fields.push({ ...parseType(type), name, nullable: nullable === true });
+    }
+
+    return { fields, hash: hashSpecs(sorted), specs: sorted };
+}
+
+// FNV-1a over the length-prefixed names and types.
+function hashSpecs(specs: FieldSpec[]): number {
+    let h = 0x811c9dc5 | 0;
+
+    for (let i = 0, n = specs.length; i < n; i++) {
+        let { name, nullable, type } = specs[i]!,
+            text = name.length + ':' + name + type.length + ':' + type + (nullable ? '?' : '!');
+
+        for (let j = 0, m = text.length; j < m; j++) {
+            h = Math.imul(h ^ text.charCodeAt(j), 0x01000193);
+        }
     }
 
     return h >>> 0;
 }
 
-
-function varintSize(n: number): number {
-    if (n < 128) {
-        return 1;
-    }
-
-    if (n < 16384) {
-        return 2;
-    }
-
-    if (n < 2097152) {
-        return 3;
-    }
-
-    if (n < 268435456) {
-        return 4;
-    }
-
-    return 5;
-}
-
-
-function parseFieldType(type: string): ParsedType {
+function parseType(type: string): Type {
     if (type.startsWith('array<') && type.endsWith('>')) {
         let inner = type.slice(6, -1);
 
@@ -92,7 +88,7 @@ function parseFieldType(type: string): ParsedType {
             throw new Error('@esportsplus/data: codec empty array element type');
         }
 
-        return { base: 'array', elementType: parseFieldType(inner) };
+        return { element: parseType(inner), type: 'array' };
     }
 
     if (type.startsWith('object(') && type.endsWith(')')) {
@@ -105,98 +101,28 @@ function parseFieldType(type: string): ParsedType {
             throw new Error('@esportsplus/data: codec invalid object hash: ' + hashStr);
         }
 
-        return { base: 'object', hash };
+        return { ref: hash, type: 'object' };
     }
 
-    // `Object.hasOwn` rather than `in`: `'toString' in KNOWN_TYPES` walks the prototype chain
-    // and admits Object.prototype names that codegen has no arm for.
-    if (!Object.hasOwn(KNOWN_TYPES, type)) {
+    if (!TYPES.has(type)) {
         throw new Error('@esportsplus/data: codec unknown field type: ' + type);
     }
 
-    return { base: type };
+    return { type };
 }
 
+function sameSpecs(a: readonly FieldSpec[], b: readonly FieldSpec[]): boolean {
+    let n = a.length;
 
-function validateFieldName(name: string): void {
-    if (name.length === 0 || byteLen(name) > 65535) {
-        throw new Error('@esportsplus/data: codec invalid field name: ' + name);
-    }
-}
-
-
-function inferType(value: unknown): string {
-    if (value === null || value === undefined) {
-        return 'mixed';
-    }
-
-    switch (typeof value) {
-        case 'bigint': return 'int64';
-        case 'boolean': return 'boolean';
-        case 'number': {
-            let n = value as number;
-
-            if (Number.isInteger(n) && !Object.is(n, -0)) {
-                if (n >= 0 && n <= 255) {
-                    return 'uint8';
-                }
-
-                if (n >= 0 && n <= 65535) {
-                    return 'uint16';
-                }
-
-                if (n >= -2147483648 && n <= 2147483647) {
-                    return 'int32';
-                }
-            }
-
-            return 'float64';
-        }
-        case 'string': return 'string';
-        case 'object': {
-            if (value instanceof Date) {
-                return 'date';
-            }
-
-            if (value instanceof Uint8Array) {
-                return 'bytes';
-            }
-
-            if (ArrayBuffer.isView(value) && !(value instanceof DataView)) {
-                return 'typedarray';
-            }
-
-            if (Array.isArray(value)) {
-                return 'array';
-            }
-
-            return 'object';
-        }
-        default: return 'mixed';
-    }
-}
-
-
-function numericTypeCanWidenTo(from: string, to: string): boolean {
-    switch (from) {
-        case 'int8': return to === 'int16' || to === 'int32';
-        case 'int16': return to === 'int32';
-        case 'uint8': return to === 'int16' || to === 'int32' || to === 'uint16' || to === 'uint32';
-        case 'uint16': return to === 'int32' || to === 'uint32';
-        default: return false;
-    }
-}
-
-
-function fieldsMatch(existing: Schema, keys: string[], types: string[], nullable: boolean[]): boolean {
-    let ef = existing.fields;
-
-    if (ef.length !== keys.length) {
+    if (b.length !== n) {
         return false;
     }
 
-    for (let i = 0, n = keys.length; i < n; i++) {
-        if (ef[i]!.name !== keys[i] || ef[i]!.rawType !== types[i] || ef[i]!.nullable !== nullable[i]) {
+    for (let i = 0; i < n; i++) {
+        let x = a[i]!,
+            y = b[i]!;
+
+        if (x.name !== y.name || x.type !== y.type || (x.nullable === true) !== (y.nullable === true)) {
             return false;
         }
     }
@@ -205,248 +131,183 @@ function fieldsMatch(existing: Schema, keys: string[], types: string[], nullable
 }
 
 
-// Inference-path collision recovery. A true FNV-1a/32 collision between two distinct shapes is
-// astronomically unlikely (and no longer constructible through field names now that the hash
-// input is length-prefixed), but it must not be a fatal, unrecoverable throw. Linear-probe the
-// uint32 space for the first slot that is free or already holds this exact shape and register
-// there instead.
-function resolveCollisionHash(registry: SchemaRegistry, hash: number, keys: string[], types: string[], nullable: boolean[]): number {
-    let candidate = hash;
+// Returns `record`, or a completed copy when declared fields are absent from it or its children.
+function conform(contract: Contract, record: Row, path: string, resolveRef: ResolveRef): Row {
+    if (record === null || typeof record !== 'object') {
+        throw new Error('@esportsplus/data: codec only records can be encoded with a schema, got ' + (record === null ? 'null' : typeof record));
+    }
 
-    for (;;) {
-        let existing = registry.schemas.get(candidate);
+    let fields = contract.fields,
+        out = record;
 
-        if (!existing || fieldsMatch(existing, keys, types, nullable)) {
-            return candidate;
+    for (let i = 0, n = fields.length; i < n; i++) {
+        let field = fields[i]!,
+            name = field.name,
+            value = record[name];
+
+        if (value === null || value === undefined) {
+            if (!field.nullable) {
+                fail(path + name, 'is required (non-nullable)');
+            }
+
+            if (value === undefined && !Object.hasOwn(record, name)) {
+                out = assign(out, record, name, null);
+            }
+
+            continue;
         }
 
-        candidate = (candidate + 1) >>> 0;
+        let checked = check(field, value, path + name, resolveRef);
 
-        if (candidate === hash) {
-            throw new Error('@esportsplus/data: codec schema hash space exhausted');
+        if (checked !== value) {
+            out = assign(out, record, name, checked);
         }
     }
-}
 
+    // With every declared field accounted for, any surplus key is an undeclared one.
+    let keys = Object.keys(out);
 
-function hashTypesOf(types: string[], nullable: boolean[]): string[] {
-    let out: string[] = new Array(types.length);
+    if (keys.length !== fields.length) {
+        let declared = new Set(fields.map((field) => field.name));
 
-    for (let i = 0, n = types.length; i < n; i++) {
-        out[i] = nullable[i] ? types[i]! + '?' : types[i]!;
+        for (let i = 0, n = keys.length; i < n; i++) {
+            if (!declared.has(keys[i]!)) {
+                throw new Error("@esportsplus/data: codec unexpected field '" + path + keys[i] + "' not in schema");
+            }
+        }
     }
 
     return out;
 }
 
-
-// A null/undefined sample defers the field's base type instead of collapsing it to 'mixed'
-// forever: the field is registered nullable with type 'mixed' (provisional — decodable via
-// the generic tagged fallback, but never persisted to the PersistentStore) and, on the first
-// record supplying a non-null value for that key, upgrades in place to the resolved base type
-// under its OWN hash. A null observed for a field of an already-resolved non-nullable schema
-// upgrades the same way, so both arrival orders converge on one final hash.
-function inferAndRegister(obj: Record<string, unknown>, registry: SchemaRegistry, helpers: SbcHelpers, store: PersistentStore | null, schemaCache: SchemaCache, sortedKeys?: string[]): Schema {
-    let keys = sortedKeys ?? Object.keys(obj).sort(),
-        n = keys.length,
-        isNull: boolean[] = new Array(n),
-        nullable: boolean[] = new Array(n),
-        types: string[] = new Array(n);
-
-    for (let i = 0; i < n; i++) {
-        let v = obj[keys[i]!];
-
-        if (v === null || v === undefined) {
-            isNull[i] = true;
-            nullable[i] = true;
-            types[i] = 'mixed';
-        }
-        else {
-            isNull[i] = false;
-            nullable[i] = false;
-            types[i] = inferType(v);
-        }
+function assign(out: Row, record: Row, name: string, value: unknown): Row {
+    if (out === record) {
+        out = { ...record };
     }
 
-    let hash = computeShapeHash(keys, hashTypesOf(types, nullable)),
-        existing = registry.schemas.get(hash);
+    // Not a plain assignment, which `__proto__` would turn into something else.
+    Object.defineProperty(out, name, { configurable: true, enumerable: true, value, writable: true });
 
-    if (existing && fieldsMatch(existing, keys, types, nullable)) {
-        return existing;
-    }
+    return out;
+}
 
-    // Cache miss — consult sibling shapes sharing this key set for a base type or nullable
-    // flag a prior record already established that this record alone can't see.
-    let nameHash = computeNameHash(keys),
-        siblings = registry.byNameHash.get(nameHash),
-        chosen: Schema | null = null;
-
-    if (siblings) {
-        for (let s = 0, sn = siblings.length; s < sn; s++) {
-            let candidate = siblings[s]!,
-                cf = candidate.fields,
-                compatible = cf.length === n;
-
-            if (compatible) {
-                for (let i = 0; i < n; i++) {
-                    let f = cf[i]!;
-
-                    if (f.name !== keys[i]) {
-                        compatible = false;
-                        break;
-                    }
-
-                    if (isNull[i]) {
-                        continue;
-                    }
-
-                    if (f.type !== types[i] && !(f.type === 'mixed' && f.nullable) && !numericTypeCanWidenTo(types[i]!, f.type)) {
-                        compatible = false;
-                        break;
-                    }
-                }
-            }
-
-            if (compatible) {
-                chosen = candidate;
-                break;
-            }
-        }
-    }
-
-    if (chosen) {
-        let cf = chosen.fields;
-
-        for (let i = 0; i < n; i++) {
-            let f = cf[i]!;
-
-            if (isNull[i]) {
-                if (f.type !== 'mixed') {
-                    types[i] = f.type;
-                }
-            }
-            else {
-                if (numericTypeCanWidenTo(types[i]!, f.type)) {
-                    types[i] = f.type;
-                }
-
-                if (f.nullable) {
-                    nullable[i] = true;
-                }
-            }
-        }
-
-        hash = computeShapeHash(keys, hashTypesOf(types, nullable));
-        existing = registry.schemas.get(hash);
-
-        if (existing && fieldsMatch(existing, keys, types, nullable)) {
-            return existing;
-        }
-    }
-
-    // A mismatched entry under `hash` is a genuine collision, not an alias. Probe to a free slot
-    // so this inference stays recoverable instead of throwing away the record.
-    hash = resolveCollisionHash(registry, hash, keys, types, nullable);
-
-    for (let i = 0; i < n; i++) {
-        validateFieldName(keys[i]!);
-    }
-
-    let fields: FieldDef[] = new Array(n),
-        nullableCount = 0;
-
-    for (let i = 0; i < n; i++) {
-        let fs = FIELD_SIZES[types[i]!] ?? 0,
-            isNullable = nullable[i]!,
-            name = keys[i]!,
-            nullIdx = isNullable ? nullableCount++ : -1;
-
-        fields[i] = { fixedSize: fs, name, nullable: isNullable, nullIndex: nullIdx, rawType: types[i]!, type: types[i]! };
-    }
-
-    if (nullableCount > 16) {
-        throw new Error('@esportsplus/data: codec max 16 nullable fields per schema');
-    }
-
-    let boolFields: number[] = [],
-        float64Fields: number[] = [],
-        intFields: number[] = [],
-        provisional = false;
-
-    for (let i = 0, m = fields.length; i < m; i++) {
-        let f = fields[i]!,
-            t = f.type;
-
-        if (t === 'boolean') {
-            boolFields.push(i);
-        }
-        else if (t === 'float64') {
-            float64Fields.push(i);
-        }
-        else if (t === 'int16' || t === 'int32' || t === 'uint16' || t === 'uint32') {
-            intFields.push(i);
-        }
-        else if (t === 'mixed' && f.nullable) {
-            provisional = true;
-        }
-    }
-
-    let schema: Schema = {
-        bitmapBytes: Math.ceil(nullableCount / 8),
-        boolFields,
-        compressedDecodeFn: null,
-        compressedEncodeFn: null,
-        compressible: (boolFields.length > 0 || float64Fields.length > 0 || intFields.length > 0) && boolFields.length <= 16,
-        decodeFn: null,
-        encodeFn: null,
-        fields,
-        hash,
-        nullableCount,
-    };
-
-    compileSchema(schema, helpers);
-    registry.schemas.set(hash, schema);
-
-    let siblingList = registry.byNameHash.get(nameHash);
-
-    if (siblingList) {
-        siblingList.push(schema);
-    }
-    else {
-        registry.byNameHash.set(nameHash, [schema]);
-    }
-
-    let storedFields: FieldSpec[] = new Array(n);
-
-    for (let i = 0; i < n; i++) {
-        storedFields[i] = { name: keys[i]!, nullable: nullable[i], type: types[i]! };
-    }
-
-    schemaCache.set(hash, { fields: storedFields, hash });
-
-    if (store && !provisional) {
-        store.set(hash, { fields: storedFields, hash });
-    }
-
-    return schema;
+function fail(name: string, problem: string): never {
+    throw new Error("@esportsplus/data: codec field '" + name + "' " + problem);
 }
 
 
-function readFixedField(buf: Uint8Array, pos: number, type: string): unknown {
-    switch (type) {
-        case 'int64': return readBI64.call(buf, pos);
-        case 'boolean': return !!buf[pos]!;
-        case 'date': return new Date(readF64.call(buf, pos));
-        case 'float64': return readF64.call(buf, pos);
-        case 'int8': return (buf[pos]! << 24) >> 24;
-        case 'int16': return ((buf[pos]! | (buf[pos + 1]! << 8)) << 16) >> 16;
-        case 'int32': return (buf[pos]! | (buf[pos + 1]! << 8) | (buf[pos + 2]! << 16) | (buf[pos + 3]! << 24)) | 0;
-        case 'uint8': return buf[pos]!;
-        case 'uint16': return buf[pos]! | (buf[pos + 1]! << 8);
-        case 'uint32': return (buf[pos]! | (buf[pos + 1]! << 8) | (buf[pos + 2]! << 16) | (buf[pos + 3]! << 24)) >>> 0;
-        default: return undefined;
+function check(type: Type, value: unknown, name: string, resolveRef: ResolveRef): unknown {
+    switch (type.type) {
+        case 'array': {
+            if (!Array.isArray(value)) {
+                fail(name, 'expected array, got ' + typeof value);
+            }
+
+            let element = type.element,
+                out = value as unknown[];
+
+            if (!element) {
+                return value;
+            }
+
+            for (let i = 0, n = (value as unknown[]).length; i < n; i++) {
+                let item = (value as unknown[])[i],
+                    checked = check(element, item, name + '[' + i + ']', resolveRef);
+
+                if (checked !== item) {
+                    if (out === value) {
+                        out = out.slice();
+                    }
+
+                    out[i] = checked;
+                }
+            }
+
+            return out;
+        }
+
+        case 'object': {
+            if (value === null || typeof value !== 'object' || Array.isArray(value) || !isPlain(value)) {
+                fail(name, 'expected plain object');
+            }
+
+            if (type.ref === undefined) {
+                return value;
+            }
+
+            let contract = resolveRef(type.ref);
+
+            if (!contract) {
+                throw new Error('@esportsplus/data: codec unknown schema hash ' + type.ref);
+            }
+
+            return conform(contract, value as Row, name + '.', resolveRef);
+        }
+
+        case 'boolean':
+        case 'string':
+            if (typeof value !== type.type) {
+                fail(name, 'expected ' + type.type + ', got ' + typeof value);
+            }
+
+            return value;
+
+        case 'bytes':
+            if (!(value instanceof Uint8Array)) {
+                fail(name, 'expected bytes (Uint8Array)');
+            }
+
+            return value;
+
+        case 'date':
+            if (!(value instanceof Date)) {
+                fail(name, 'expected date (Date)');
+            }
+
+            return value;
+
+        case 'float64':
+            if (typeof value !== 'number') {
+                fail(name, 'expected float64, got ' + typeof value);
+            }
+
+            return value;
+
+        case 'int64':
+            if (typeof value !== 'bigint') {
+                fail(name, 'expected bigint, got ' + typeof value);
+            }
+
+            if ((value as bigint) < INT64_MIN || (value as bigint) >= INT64_OVERFLOW) {
+                fail(name, 'bigint out of int64 range');
+            }
+
+            return value;
+
+        case 'typedarray':
+            if (!ArrayBuffer.isView(value) || value instanceof DataView) {
+                fail(name, 'expected typedarray');
+            }
+
+            return value;
     }
+
+    let range = INT_RANGE[type.type];
+
+    if (range) {
+        if (!Number.isInteger(value)) {
+            fail(name, 'expected ' + type.type + ', got ' + (typeof value === 'number' ? value : typeof value));
+        }
+
+        if ((value as number) < range[0] || (value as number) > range[1]) {
+            fail(name, 'value ' + value + ' out of ' + type.type + ' range [' + range[0] + ', ' + range[1] + ']');
+        }
+    }
+
+    // 'mixed' takes anything the encoder does.
+    return value;
 }
 
 
-export { computeNameHash, computeShapeHash, inferAndRegister, inferType, parseFieldType, readFixedField, validateFieldName, varintSize };
+export { conform, createContract, sameSpecs };
+export type { Contract };

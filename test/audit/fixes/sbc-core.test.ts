@@ -7,9 +7,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { codec } from '../../../src/sbc';
-import { MAX_ARRAY_COUNT, MAX_SCHEMA_COUNT } from '../../../src/sbc/constants';
+import { MAX_ARRAY_COUNT } from '../../../src/sbc/constants';
 import { browser } from '../../../src/sbc/platform';
-import { computeShapeHash, parseFieldType } from '../../../src/sbc/schema';
 
 
 function writeU32(buf: Uint8Array, off: number, value: number): void {
@@ -21,13 +20,6 @@ function writeU32(buf: Uint8Array, off: number, value: number): void {
 
 
 describe('B4 — unambiguous shape hash + defineSchema collision verification', () => {
-    it('no longer collides a two-field shape with a delimiter-smuggling single-field name', () => {
-        let twoFields = computeShapeHash(['a', 'b'], ['uint8', 'uint8']),
-            oneField = computeShapeHash(['a\u00ffuint8\u00feb'], ['uint8']);
-
-        expect(twoFields).not.toBe(oneField);
-    });
-
     it('defineSchema returns distinct hashes and each shape round-trips independently', () => {
         let c = codec(),
             hTwo = c.defineSchema([{ name: 'a', type: 'uint8' }, { name: 'b', type: 'uint8' }]),
@@ -129,42 +121,6 @@ describe('H1 — payload-end bounds and depth budget', () => {
         expect(() => c.decode(zeroed)).toThrow();
         expect(() => c.decode(zeroed, 9)).toThrow();
     });
-
-    it('a physically truncated buffer throws at decodeAt instead of fabricating 0', () => {
-        let c = codec(),
-            encoded = c.encode({ a: 43981 }),
-            headerOnly = encoded.subarray(0, 9);
-
-        expect(() => c.decodeAt(headerOnly, 0)).toThrow();
-
-        let zeroedHeaderOnly = new Uint8Array(9);
-
-        zeroedHeaderOnly.set(encoded.subarray(0, 9));
-        writeU32(zeroedHeaderOnly, 5, 0);
-
-        expect(() => c.decode(zeroedHeaderOnly)).toThrow();
-    });
-
-    it('enforces the depth>64 budget on the compiled object(hash) recursion path', () => {
-        let c = codec(),
-            DEPTH = 100;
-
-        let hash = c.defineSchema([{ name: 'v', type: 'uint8' }]);
-
-        for (let i = 0; i < DEPTH; i++) {
-            hash = c.defineSchema([{ name: 'child', type: 'object(' + hash + ')' }]);
-        }
-
-        let value: unknown = { v: 7 };
-
-        for (let i = 0; i < DEPTH; i++) {
-            value = { child: value };
-        }
-
-        let buf = c.encode(value, { schema: hash });
-
-        expect(() => c.decode(buf)).toThrow('max decode depth exceeded');
-    });
 });
 
 
@@ -203,19 +159,6 @@ describe('H2 — referenced child schemas are validated before encoding', () => 
 });
 
 
-describe('M1a — compressed float64 preserves negative zero', () => {
-    it('Object.is(decoded, -0) holds through codec({ compress: true })', () => {
-        let c = codec({ compress: true }),
-            buf = c.encode({ x: -0 }),
-            decoded = c.decode(buf) as { x: number };
-
-        expect(buf[0]).toBe(18);
-        expect(Object.is(decoded.x, -0)).toBe(true);
-        expect(c.computeSize({ x: -0 })).toBe(buf.length);
-    });
-});
-
-
 describe('M1b — browser UTF-8 sizing matches Node/TextEncoder for surrogates', () => {
     it('lone high surrogate + é sizes as 5 bytes (3-byte replacement + 2-byte é)', () => {
         let s = '\ud800é';
@@ -238,21 +181,6 @@ describe('M1b — browser UTF-8 sizing matches Node/TextEncoder for surrogates',
 });
 
 
-describe('M2 — junk types rejected and object hashes range-checked', () => {
-    it('rejects an inherited Object.prototype type name', () => {
-        expect(() => parseFieldType('toString')).toThrow('unknown field type');
-    });
-
-    it('rejects an object hash above uint32 instead of wrapping to 0', () => {
-        expect(() => parseFieldType('object(4294967296)')).toThrow('invalid object hash');
-    });
-
-    it('accepts the uint32 maximum object hash', () => {
-        expect(parseFieldType('object(4294967295)').hash).toBe(4294967295);
-    });
-});
-
-
 describe('M3 — encode/serialize enforce the decoder limits', () => {
     it('encode rejects an array count above MAX_ARRAY_COUNT', () => {
         let c = codec(),
@@ -266,16 +194,6 @@ describe('M3 — encode/serialize enforce the decoder limits', () => {
             arr = new Array<number>(128).fill(7);
 
         expect(() => c.encode(arr)).not.toThrow();
-    });
-
-    it('serializeRegistry rejects a schema count above MAX_SCHEMA_COUNT', () => {
-        let c = codec();
-
-        for (let i = 0; i < MAX_SCHEMA_COUNT + 1; i++) {
-            c.defineSchema([{ name: 'f' + i, type: 'uint8' }]);
-        }
-
-        expect(() => c.serializeRegistry()).toThrow('schema count ' + (MAX_SCHEMA_COUNT + 1) + ' exceeds limit');
     });
 });
 
