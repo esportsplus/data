@@ -1,16 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Validator } from '../../src/types';
-import { createValidator, transformCode } from '../utils';
+import { createValidator, evaluate, transformCode } from '../utils';
 
 
 describe('Aliased Imports', () => {
-    it('transforms aliased named import identically to the plain import', () => {
-        let plain = createValidator(`
+    it('transforms aliased named import identically to the plain import', async () => {
+        let plain = await createValidator(`
             type User = { id: number; name: string };
             validator.build<User>();
         `);
 
-        let aliased = createValidator(`
+        let aliased = await createValidator(`
             import { validator as v } from '@esportsplus/data';
             type User = { id: number; name: string };
             v.build<User>();
@@ -20,13 +20,13 @@ describe('Aliased Imports', () => {
         expect(aliased({ id: 'bad', name: 'John' }).ok).toBe(false);
     });
 
-    it('output no longer identical to input for an aliased import call', () => {
+    it('output no longer identical to input for an aliased import call', async () => {
         let fed = "import { codec, validator } from '@esportsplus/data';\n" +
             "import { validator as v } from '@esportsplus/data';\n" +
             'type User = { name: string };\n' +
             'v.build<User>();\n';
 
-        let transformed = transformCode(
+        let transformed = await transformCode(
             "import { validator as v } from '@esportsplus/data';\n" +
             'type User = { name: string };\n' +
             'v.build<User>();\n'
@@ -40,8 +40,8 @@ describe('Aliased Imports', () => {
 
 
 describe('Build Deduplication', () => {
-    it('emits exactly one validator body for two identical build<T>() calls', () => {
-        let transformed = transformCode(`
+    it('emits exactly one validator body for two identical build<T>() calls', async () => {
+        let transformed = await transformCode(`
             type User = { id: number; name: string };
             validator.build<User>();
             validator.build<User>();
@@ -50,10 +50,10 @@ describe('Build Deduplication', () => {
         expect((transformed.match(/validate:/g) || []).length).toBe(1);
     });
 
-    it('a deduplicated build still validates correctly at runtime', () => {
+    it('a deduplicated build still validates correctly at runtime', async () => {
         // Both call sites collapse onto the single hoisted const createValidator locates,
         // so extracting and invoking it once proves the shared body works for either reference
-        let validate = createValidator(`
+        let validate = await createValidator(`
             type User = { id: number; name: string };
             let a = validator.build<User>();
             let b = validator.build<User>();
@@ -63,8 +63,8 @@ describe('Build Deduplication', () => {
         expect(validate({ id: 'bad', name: 'John' }).ok).toBe(false);
     });
 
-    it('keeps builds of the same type with different configs distinct', () => {
-        let transformed = transformCode(`
+    it('keeps builds of the same type with different configs distinct', async () => {
+        let transformed = await transformCode(`
             type User = { name: string };
             validator.build<User>({ name: min(5, 'too short') });
             validator.build<User>({ name: min(10, 'too short') });
@@ -77,8 +77,8 @@ describe('Build Deduplication', () => {
 
 describe('Transformer Integration', () => {
     describe('type inference', () => {
-        it('handles interface types', () => {
-            let validate = createValidator(`
+        it('handles interface types', async () => {
+            let validate = await createValidator(`
                 interface User {
                     id: number;
                     name: string;
@@ -91,8 +91,8 @@ describe('Transformer Integration', () => {
             expect(result.ok).toBe(true);
         });
 
-        it('handles type aliases', () => {
-            let validate = createValidator(`
+        it('handles type aliases', async () => {
+            let validate = await createValidator(`
                 type ID = number;
                 type Name = string;
                 type User = { id: ID; name: Name };
@@ -104,8 +104,8 @@ describe('Transformer Integration', () => {
             expect(result.ok).toBe(true);
         });
 
-        it('handles extended interfaces', () => {
-            let validate = createValidator(`
+        it('handles extended interfaces', async () => {
+            let validate = await createValidator(`
                 interface Base {
                     id: number;
                 }
@@ -120,8 +120,8 @@ describe('Transformer Integration', () => {
             expect(result.ok).toBe(true);
         });
 
-        it('handles intersection types', () => {
-            let validate = createValidator(`
+        it('handles intersection types', async () => {
+            let validate = await createValidator(`
                 type A = { a: string };
                 type B = { b: number };
                 type AB = A & B;
@@ -135,8 +135,8 @@ describe('Transformer Integration', () => {
     });
 
     describe('generic types', () => {
-        it('handles inline generic usage', () => {
-            let validate = createValidator(`
+        it('handles inline generic usage', async () => {
+            let validate = await createValidator(`
                 type Wrapper<T> = { data: T };
                 type StringWrapper = Wrapper<string>;
                 validator.build<StringWrapper>();
@@ -147,8 +147,8 @@ describe('Transformer Integration', () => {
             expect(result.ok).toBe(true);
         });
 
-        it('handles nested generics', () => {
-            let validate = createValidator(`
+        it('handles nested generics', async () => {
+            let validate = await createValidator(`
                 type Box<T> = { value: T };
                 type DoubleBox<T> = Box<Box<T>>;
                 type Data = DoubleBox<string>;
@@ -162,8 +162,8 @@ describe('Transformer Integration', () => {
     });
 
     describe('readonly modifiers', () => {
-        it('handles readonly properties', () => {
-            let validate = createValidator(`
+        it('handles readonly properties', async () => {
+            let validate = await createValidator(`
                 type Data = {
                     readonly id: number;
                     name: string;
@@ -176,8 +176,8 @@ describe('Transformer Integration', () => {
             expect(result.ok).toBe(true);
         });
 
-        it('handles Readonly utility type', () => {
-            let validate = createValidator(`
+        it('handles Readonly utility type', async () => {
+            let validate = await createValidator(`
                 type Base = { id: number; name: string };
                 type Data = Readonly<Base>;
                 validator.build<Data>();
@@ -190,8 +190,8 @@ describe('Transformer Integration', () => {
     });
 
     describe('Pick and Omit', () => {
-        it('handles Pick utility', () => {
-            let validate = createValidator(`
+        it('handles Pick utility', async () => {
+            let validate = await createValidator(`
                 type Full = { a: string; b: number; c: boolean };
                 type Partial = Pick<Full, 'a' | 'b'>;
                 validator.build<Partial>();
@@ -203,8 +203,8 @@ describe('Transformer Integration', () => {
             expect(result.data).not.toHaveProperty('c');
         });
 
-        it('handles Omit utility', () => {
-            let validate = createValidator(`
+        it('handles Omit utility', async () => {
+            let validate = await createValidator(`
                 type Full = { a: string; b: number; c: boolean };
                 type WithoutC = Omit<Full, 'c'>;
                 validator.build<WithoutC>();
@@ -217,8 +217,8 @@ describe('Transformer Integration', () => {
     });
 
     describe('Partial utility', () => {
-        it('makes all properties optional', () => {
-            let validate = createValidator(`
+        it('makes all properties optional', async () => {
+            let validate = await createValidator(`
                 type Full = { a: string; b: number };
                 type PartialFull = Partial<Full>;
                 validator.build<PartialFull>();
@@ -232,8 +232,8 @@ describe('Transformer Integration', () => {
     });
 
     describe('Required utility', () => {
-        it('validates Required type with all properties', () => {
-            let validate = createValidator(`
+        it('validates Required type with all properties', async () => {
+            let validate = await createValidator(`
                 type Opt = { a?: string; b?: number };
                 type Req = Required<Opt>;
                 validator.build<Req>();
@@ -256,20 +256,20 @@ describe('Transformer Integration', () => {
 
 describe('Code Generation Patterns', () => {
     describe('property ordering', () => {
-        it('generates consistent output regardless of property order in type', () => {
-            let code1 = transformCode(`
+        it('generates consistent output regardless of property order in type', async () => {
+            let code1 = await transformCode(`
                 type Data = { a: string; b: number; c: boolean };
                 validator.build<Data>();
             `);
 
-            let code2 = transformCode(`
+            let code2 = await transformCode(`
                 type Data = { c: boolean; a: string; b: number };
                 validator.build<Data>();
             `);
 
             // The generated validators should produce same results
-            let validate1 = new Function('return ' + extractFunction(code1))();
-            let validate2 = new Function('return ' + extractFunction(code2))();
+            let validate1 = evaluate('return ' + extractFunction(code1)) as (input: unknown) => { data: unknown };
+            let validate2 = evaluate('return ' + extractFunction(code2)) as (input: unknown) => { data: unknown };
 
             let data = { a: 'test', b: 42, c: true };
 
@@ -278,8 +278,8 @@ describe('Code Generation Patterns', () => {
     });
 
     describe('minification-friendly', () => {
-        it('uses short varname names', () => {
-            let code = transformCode(`
+        it('uses short varname names', async () => {
+            let code = await transformCode(`
                 type Data = { value: string };
                 validator.build<Data>();
             `);
@@ -293,8 +293,8 @@ describe('Code Generation Patterns', () => {
 
 
 describe('Complex Real-World Types', () => {
-    describe('API response type', () => {
-        let validate = createValidator(`
+    describe('API response type', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type integer = Brand<number, 'integer'>;
 
@@ -366,8 +366,8 @@ describe('Complex Real-World Types', () => {
         });
     });
 
-    describe('configuration object', () => {
-        let validate = createValidator(`
+    describe('configuration object', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type integer = Brand<number, 'integer'>;
 
@@ -416,8 +416,8 @@ describe('Complex Real-World Types', () => {
         });
     });
 
-    describe('event system', () => {
-        let validate = createValidator(`
+    describe('event system', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type integer = Brand<number, 'integer'>;
 
@@ -488,15 +488,15 @@ describe('Raw-function config removal', () => {
         expect(typeof reject).toBe('function');
     });
 
-    it('rejects a raw-function config at compile time', () => {
-        expect(() => transformCode(`
+    it('rejects a raw-function config at compile time', async () => {
+        await expect(() => transformCode(`
             type User = { name: string };
             validator.build<User>(async (value, errors) => {});
-        `)).toThrow(/inline object literal/);
+        `)).rejects.toThrow(/inline object literal/);
     });
 
-    it('emits byte-identical output for an object-literal config', () => {
-        let transformed = transformCode(`
+    it('emits byte-identical output for an object-literal config', async () => {
+        let transformed = await transformCode(`
             type User = { name: string };
             validator.build<User>({
                 name: (value, errors) => {

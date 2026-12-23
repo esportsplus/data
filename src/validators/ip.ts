@@ -1,7 +1,7 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 let V4_REGEX = /^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$/,
     V4_CIDR_REGEX = /^(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}\/(?:3[0-2]|[12]?[0-9])$/,
@@ -34,7 +34,7 @@ function isValidV6Cidr(value: string): boolean {
 
 
 let v4: F & { cidr: F } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid IPv4 address';
 
         return (value, errors) => {
@@ -44,7 +44,7 @@ let v4: F & { cidr: F } = Object.assign(
         };
     },
     {
-        cidr: (error?: string): ValidatorFunction<unknown> => {
+        cidr: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid IPv4 CIDR';
 
             return (value, errors) => {
@@ -57,7 +57,7 @@ let v4: F & { cidr: F } = Object.assign(
 );
 
 let v6: F & { cidr: F } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid IPv6 address';
 
         return (value, errors) => {
@@ -67,7 +67,7 @@ let v6: F & { cidr: F } = Object.assign(
         };
     },
     {
-        cidr: (error?: string): ValidatorFunction<unknown> => {
+        cidr: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid IPv6 CIDR';
 
             return (value, errors) => {
@@ -81,7 +81,7 @@ let v6: F & { cidr: F } = Object.assign(
 
 
 const ip: F & { v4: F & { cidr: F }; v6: F & { cidr: F } } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid IP address';
 
         return (value, errors) => {

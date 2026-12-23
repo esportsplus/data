@@ -1,7 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { coordinator, languageService } from '@esportsplus/typescript/compiler';
 import { describe, expect, it } from 'vitest';
+import plugin from '../../src/compiler/index';
 import { max, min } from '../../src/validators';
 import { trim } from '../../src/transformers';
-import { transformCode, transformProject } from '../utils';
+import { evaluate, transformCode, transformProject } from '../utils';
 import type { ValidatorConfig } from '../../src/types';
 
 
@@ -14,30 +18,26 @@ type Validator = (input: unknown) => Result | Promise<Result>;
 // that `createValidator` in test/utils.ts strips away, so config suites execute the FULL
 // emitted module: drop the TS-only import/type lines, inject the config factories the
 // hoisted consts call, and return the assigned `validate` binding.
-function build(source: string, injected: Record<string, unknown> = {}): Validator {
-    let body = transformCode(source)
+async function build(source: string, injected: Record<string, unknown> = {}): Promise<Validator> {
+    let body = (await transformCode(source))
             .split('\n')
             .filter((line) => !/^\s*import\b/.test(line) && !/^\s*type\b/.test(line))
-            .join('\n'),
-        keys = Object.keys(injected);
+            .join('\n');
 
-    // eslint-disable-next-line no-new-func
-    return new Function(...keys, `${body}\nreturn validate.validate;`)(...keys.map((key) => injected[key])) as Validator;
+    return evaluate(`${body}\nreturn validate.validate;`, injected) as Validator;
 }
 
 // Same eval strategy as build(), but compiled against the REAL project program (transformProject)
 // so an imported factory's declared return type resolves — the only way a built-in transformer such
 // as trim() is classified as a transformer rather than degrading to an assertion. The fixture must
 // carry its own imports; they are dropped before eval and the factories are injected instead.
-function buildProject(source: string, injected: Record<string, unknown> = {}): Validator {
-    let body = transformProject(source)
+async function buildProject(source: string, injected: Record<string, unknown> = {}): Promise<Validator> {
+    let body = (await transformProject(source))
             .split('\n')
             .filter((line) => !/^\s*import\b/.test(line) && !/^\s*type\b/.test(line) && !/^\s*export\b/.test(line))
-            .join('\n'),
-        keys = Object.keys(injected);
+            .join('\n');
 
-    // eslint-disable-next-line no-new-func
-    return new Function(...keys, `${body}\nreturn validate.validate;`)(...keys.map((key) => injected[key])) as Validator;
+    return evaluate(`${body}\nreturn validate.validate;`, injected) as Validator;
 }
 
 function messages(result: Result): string[] {
@@ -47,8 +47,8 @@ function messages(result: Result): string[] {
 
 describe('validator.build config pipeline', () => {
     describe('single-fn config', () => {
-        it('rejects short input with the custom message (the dead-config repro now fails)', () => {
-            let validate = build(
+        it('rejects short input with the custom message (the dead-config repro now fails)', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: min(5, 'too short') });`,
                 { min }
@@ -60,8 +60,8 @@ describe('validator.build config pipeline', () => {
             expect(invalid.errors).toEqual([{ message: 'too short', path: 'name' }]);
         });
 
-        it('accepts input that satisfies the configured validator', () => {
-            let validate = build(
+        it('accepts input that satisfies the configured validator', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: min(5, 'too short') });`,
                 { min }
@@ -73,8 +73,8 @@ describe('validator.build config pipeline', () => {
             expect(valid.data).toEqual({ name: 'abcdef' });
         });
 
-        it('does not run the config validator when the structural check already failed', () => {
-            let validate = build(
+        it('does not run the config validator when the structural check already failed', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: min(5, 'too short') });`,
                 { min }
@@ -88,8 +88,8 @@ describe('validator.build config pipeline', () => {
     });
 
     describe('array config', () => {
-        it('runs the factory validators and reports the one that fails', () => {
-            let validate = build(
+        it('runs the factory validators and reports the one that fails', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: [min(2, 'too short'), max(4, 'too long')] });`,
                 { max, min }
@@ -100,8 +100,8 @@ describe('validator.build config pipeline', () => {
             expect((validate({ name: 'abc' }) as Result).ok).toBe(true);
         });
 
-        it('invokes every validator in declaration order', () => {
-            let validate = build(
+        it('invokes every validator in declaration order', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: [(value, errors) => errors.push('first'), (value, errors) => errors.push('second')] });`
             );
@@ -114,8 +114,8 @@ describe('validator.build config pipeline', () => {
     });
 
     describe('inline arrow config', () => {
-        it('pushes its error attributed to the property path', () => {
-            let validate = build(
+        it('pushes its error attributed to the property path', async () => {
+            let validate = await build(
                 `type User = { email: string };
                  const validate = validator.build<User>({ email: (value, errors) => { if (!value.includes('@')) errors.push('bad email'); } });`
             );
@@ -132,9 +132,9 @@ describe('validator.build config pipeline', () => {
         it('yields an async validator that awaits and fails', async () => {
             let source = `type User = { email: string };
                  const validate = validator.build<User>({ email: async (value, errors) => { let taken = await check(value); if (taken) errors.push('taken'); } });`,
-                validate = build(source, { check: async (value: unknown) => value === 'dup@x.com' });
+                validate = await build(source, { check: async (value: unknown) => value === 'dup@x.com' });
 
-            expect(transformCode(source)).toContain('async (_input)');
+            expect(await transformCode(source)).toContain('async (_input)');
 
             let pending = validate({ email: 'dup@x.com' });
 
@@ -152,7 +152,7 @@ describe('validator.build config pipeline', () => {
     });
 
     describe('module-eval semantics', () => {
-        it('calls each config factory exactly once, at module eval and never per validation', () => {
+        it('calls each config factory exactly once, at module eval and never per validation', async () => {
             let calls = 0,
                 counted = (...args: unknown[]) => {
                     calls++;
@@ -160,7 +160,7 @@ describe('validator.build config pipeline', () => {
                     return (min as (...a: unknown[]) => unknown)(...args);
                 };
 
-            let validate = build(
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: counted(3, 'short') });`,
                 { counted }
@@ -168,16 +168,16 @@ describe('validator.build config pipeline', () => {
 
             expect(calls).toBe(1);
 
-            validate({ name: 'ab' });
-            validate({ name: 'abcd' });
+            void validate({ name: 'ab' });
+            void validate({ name: 'abcd' });
 
             expect(calls).toBe(1);
         });
     });
 
     describe('transformers', () => {
-        it('runs a transformer before an assertion listed ahead of it', () => {
-            let validate = build(
+        it('runs a transformer before an assertion listed ahead of it', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: [max(2, 'too long'), (value) => typeof value === 'string' ? value.trim() : value] });`,
                 { max }
@@ -189,8 +189,8 @@ describe('validator.build config pipeline', () => {
             expect(result.data).toEqual({ name: 'hi' });
         });
 
-        it('applies an inline arrow transformer to the output', () => {
-            let validate = build(
+        it('applies an inline arrow transformer to the output', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: (value) => typeof value === 'string' ? value.toUpperCase() : value });`
             );
@@ -204,9 +204,9 @@ describe('validator.build config pipeline', () => {
         it('awaits an async transformer and assigns its result', async () => {
             let source = `type User = { name: string };
                  const validate = validator.build<User>({ name: async (value) => { await tick(); return typeof value === 'string' ? value.trim() : value; } });`,
-                validate = build(source, { tick: async () => {} });
+                validate = await build(source, { tick: async () => {} });
 
-            expect(transformCode(source)).toContain('async (_input)');
+            expect(await transformCode(source)).toContain('async (_input)');
 
             let result = await validate({ name: '  hi  ' });
 
@@ -214,8 +214,8 @@ describe('validator.build config pipeline', () => {
             expect(result.data).toEqual({ name: 'hi' });
         });
 
-        it('ignores a transformer return when the transformer pushed an error', () => {
-            let validate = build(
+        it('ignores a transformer return when the transformer pushed an error', async () => {
+            let validate = await build(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: (value, errors) => { errors.push('bad'); return 'REPLACED'; } });`
             );
@@ -235,8 +235,8 @@ describe('validator.build config pipeline', () => {
             expect(Array.isArray(config.name)).toBe(true);
         });
 
-        it('classifies and applies the built-in trim() transformer end-to-end', () => {
-            let validate = buildProject(
+        it('classifies and applies the built-in trim() transformer end-to-end', async () => {
+            let validate = await buildProject(
                 `import { validator } from '@esportsplus/data';
                  import { trim } from './transformers';
                  type User = { name: string };
@@ -250,8 +250,8 @@ describe('validator.build config pipeline', () => {
             expect(result.data).toEqual({ name: 'spaced' });
         });
 
-        it('runs the built-in trim() transformer before an assertion listed ahead of it', () => {
-            let validate = buildProject(
+        it('runs the built-in trim() transformer before an assertion listed ahead of it', async () => {
+            let validate = await buildProject(
                 `import { validator } from '@esportsplus/data';
                  import { trim } from './transformers';
                  type User = { name: string };
@@ -266,9 +266,58 @@ describe('validator.build config pipeline', () => {
         });
     });
 
+    describe('config scope', () => {
+        // The bound lives in another file of the project, where neither its position nor its order says
+        // anything about the module being compiled
+        it('accepts a constant declared in another file', async () => {
+            let root = mkdtempSync(join(process.cwd(), '.fixture-scope-')).replace(/\\/g, '/'),
+                file = root + '/user.ts',
+                source = `import { validator } from '@esportsplus/data';
+                    import { max } from '@esportsplus/data/validators';
+                    type User = { age: number };
+                    export const validate = validator.build<User>({ age: max(LIMIT, 'too old') });`;
+
+            writeFileSync(root + '/globals.d.ts', 'declare const LIMIT: number;\n');
+            writeFileSync(file, source);
+            writeFileSync(root + '/tsconfig.json', JSON.stringify({
+                compilerOptions: { module: 'esnext', moduleResolution: 'bundler', strict: true, target: 'esnext', types: [] },
+                files: ['./globals.d.ts', './user.ts']
+            }));
+
+            let lease = await languageService.update(root + '/tsconfig.json', file, source);
+
+            try {
+                let result = await coordinator.transform(
+                    [plugin], source, (await lease.program.getSourceFile(file))!, { checker: lease.checker, program: lease.program }, root, new Map()
+                );
+
+                expect(result.code).toMatch(/const \w+ = max\(LIMIT, 'too old'\);/);
+            }
+            finally {
+                lease.release();
+                await languageService.dispose(root + '/tsconfig.json');
+                rmSync(root, { force: true, recursive: true });
+            }
+        });
+    });
+
     describe('async derivation from config AST, not regex', () => {
-        it('emits a NON-async validator when config text merely mentions await', () => {
-            let code = transformCode(
+        it('emits a NON-async validator for every built-in, `email()` and `url()` included', async () => {
+            let code = await transformProject(
+                `import { validator } from '@esportsplus/data';
+                 import { date, email, hash, iso, url, uuid } from './validators';
+                 type User = { at: string; born: Date; digest: string; id: string; mail: string; site: string };
+                 const validate = validator.build<User>({
+                     at: iso.date(), born: date.past(), digest: hash.md5(), id: uuid(), mail: email(), site: url()
+                 });`
+            );
+
+            expect(code).toContain('(_input) =>');
+            expect(code).not.toContain('async');
+        });
+
+        it('emits a NON-async validator when config text merely mentions await', async () => {
+            let code = await transformCode(
                 `type User = { name: string };
                  const validate = validator.build<User>({ name: min(5, 'await your turn') });`
             );
@@ -276,8 +325,8 @@ describe('validator.build config pipeline', () => {
             expect(code).not.toContain('async (_input)');
         });
 
-        it('emits a NON-async validator for a config-free build', () => {
-            let code = transformCode(
+        it('emits a NON-async validator for a config-free build', async () => {
+            let code = await transformCode(
                 `type User = { name: string };
                  validator.build<User>();`
             );

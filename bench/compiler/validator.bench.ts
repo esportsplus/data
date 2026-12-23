@@ -1,30 +1,30 @@
-import { bench, describe } from 'vitest';
+import { it } from 'vitest';
 import { createValidator } from '../../test/utils';
 
 
 // Setup: create validators outside bench functions (setup cost not measured)
 
-let arrayValidator = createValidator(`
+let arrayValidator = await createValidator(`
     type T = { items: number[] };
     validator.build<T>();
 `);
 
-let complexValidator = createValidator(`
+let complexValidator = await createValidator(`
     type T = { address: { city: string }; name: string };
     validator.build<T>();
 `);
 
-let multiFieldValidator = createValidator(`
+let multiFieldValidator = await createValidator(`
     type T = { active: boolean; age: number; name: string };
     validator.build<T>();
 `);
 
-let simpleValidator = createValidator(`
+let simpleValidator = await createValidator(`
     type T = { name: string };
     validator.build<T>();
 `);
 
-let unionValidator = createValidator(`
+let unionValidator = await createValidator(`
     type T = { status: 'active' | 'inactive' };
     validator.build<T>();
 `);
@@ -41,35 +41,39 @@ let arrayDataInvalid = { items: 'not-an-array' },
     unionDataValid = { status: 'active' };
 
 
-describe('Validator - Valid Data', () => {
-    bench('validate: simple type', () => {
-        simpleValidator(simpleDataValid);
-    });
+it('Validator - Valid Data', async ({ bench }) => {
+    await bench.compare(
+        bench('validate: simple type', () => {
+            simpleValidator(simpleDataValid);
+        }),
 
-    bench('validate: multi-field', () => {
-        multiFieldValidator(multiFieldDataValid);
-    });
+        bench('validate: multi-field', () => {
+            multiFieldValidator(multiFieldDataValid);
+        }),
 
-    bench('validate: complex nested', () => {
-        complexValidator(complexDataValid);
-    });
+        bench('validate: complex nested', () => {
+            complexValidator(complexDataValid);
+        }),
 
-    bench('validate: array field', () => {
-        arrayValidator(arrayDataValid);
-    });
+        bench('validate: array field', () => {
+            arrayValidator(arrayDataValid);
+        }),
 
-    bench('validate: union type', () => {
-        unionValidator(unionDataValid);
-    });
+        bench('validate: union type', () => {
+            unionValidator(unionDataValid);
+        })
+    );
 });
 
 
-describe('Validator - Invalid Data (Error Path)', () => {
-    bench('validate: multi-field (all invalid)', () => {
-        multiFieldValidator(multiFieldDataInvalid);
-    });
+it('Validator - Invalid Data (Error Path)', async ({ bench }) => {
+    await bench.compare(
+        bench('validate: multi-field (all invalid)', () => {
+            multiFieldValidator(multiFieldDataInvalid);
+        }),
 
-    bench('validate: array (invalid type)', () => {
-        arrayValidator(arrayDataInvalid);
-    });
+        bench('validate: array (invalid type)', () => {
+            arrayValidator(arrayDataInvalid);
+        })
+    );
 });

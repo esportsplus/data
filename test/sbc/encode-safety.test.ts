@@ -88,7 +88,10 @@ describe('sbc encode/decode safety', () => {
 
         it('array holes are kept as null', () => {
             let c = codec(),
-                arr = [1, , 3];
+                arr: number[] = [];
+
+            arr[0] = 1;
+            arr[2] = 3;
 
             expect(c.decode(c.encode({ arr }))).toEqual({ arr: [1, null, 3] });
         });

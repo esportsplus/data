@@ -1,7 +1,7 @@
 // Codec2 vs MsgPackr benchmark
 // Measures encode/decode throughput across multiple data shapes
 
-import { afterAll, bench, describe } from 'vitest';
+import { it } from 'vitest';
 import { pack, unpack } from 'msgpackr';
 import { codec } from '../../src/sbc';
 
@@ -104,46 +104,58 @@ function cooldown(): void {
 
 // === CODEC2 ENCODE ===
 
-describe('Codec2 Encode', () => {
-    afterAll(() => cooldown());
-    bench('simple { name }', () => { c.encode(simpleData); }, opts);
-    bench('multi { active, age, name }', () => { c.encode(multiData); }, opts);
-    bench('nested { address, name }', () => { c.encode(nestedData); }, opts);
-    bench('array { items[100] }', () => { c.encode(arrayData); }, opts);
-    bench('large { 6 fields }', () => { c.encode(largeData); }, opts);
+it('Codec2 Encode', async ({ bench }) => {
+    await bench.compare(
+        bench('simple { name }', () => { c.encode(simpleData); }),
+        bench('multi { active, age, name }', () => { c.encode(multiData); }),
+        bench('nested { address, name }', () => { c.encode(nestedData); }),
+        bench('array { items[100] }', () => { c.encode(arrayData); }),
+        bench('large { 6 fields }', () => { c.encode(largeData); }),
+        opts
+    );
+    cooldown();
 });
 
 
 // === MSGPACK ENCODE ===
 
-describe('MsgPack Encode', () => {
-    afterAll(() => cooldown());
-    bench('simple { name }', () => { pack(simpleData); }, opts);
-    bench('multi { active, age, name }', () => { pack(multiData); }, opts);
-    bench('nested { address, name }', () => { pack(nestedData); }, opts);
-    bench('array { items[100] }', () => { pack(arrayData); }, opts);
-    bench('large { 6 fields }', () => { pack(largeData); }, opts);
+it('MsgPack Encode', async ({ bench }) => {
+    await bench.compare(
+        bench('simple { name }', () => { pack(simpleData); }),
+        bench('multi { active, age, name }', () => { pack(multiData); }),
+        bench('nested { address, name }', () => { pack(nestedData); }),
+        bench('array { items[100] }', () => { pack(arrayData); }),
+        bench('large { 6 fields }', () => { pack(largeData); }),
+        opts
+    );
+    cooldown();
 });
 
 
 // === CODEC2 DECODE ===
 
-describe('Codec2 Decode', () => {
-    afterAll(() => cooldown());
-    bench('simple { name }', () => { c.decode(codec2SimpleEncoded); }, opts);
-    bench('multi { active, age, name }', () => { c.decode(codec2MultiEncoded); }, opts);
-    bench('nested { address, name }', () => { c.decode(codec2NestedEncoded); }, opts);
-    bench('array { items[100] }', () => { c.decode(codec2ArrayEncoded); }, opts);
-    bench('large { 6 fields }', () => { c.decode(codec2LargeEncoded); }, opts);
+it('Codec2 Decode', async ({ bench }) => {
+    await bench.compare(
+        bench('simple { name }', () => { c.decode(codec2SimpleEncoded); }),
+        bench('multi { active, age, name }', () => { c.decode(codec2MultiEncoded); }),
+        bench('nested { address, name }', () => { c.decode(codec2NestedEncoded); }),
+        bench('array { items[100] }', () => { c.decode(codec2ArrayEncoded); }),
+        bench('large { 6 fields }', () => { c.decode(codec2LargeEncoded); }),
+        opts
+    );
+    cooldown();
 });
 
 
 // === MSGPACK DECODE ===
 
-describe('MsgPack Decode', () => {
-    bench('simple { name }', () => { unpack(msgSimpleEncoded); }, opts);
-    bench('multi { active, age, name }', () => { unpack(msgMultiEncoded); }, opts);
-    bench('nested { address, name }', () => { unpack(msgNestedEncoded); }, opts);
-    bench('array { items[100] }', () => { unpack(msgArrayEncoded); }, opts);
-    bench('large { 6 fields }', () => { unpack(msgLargeEncoded); }, opts);
+it('MsgPack Decode', async ({ bench }) => {
+    await bench.compare(
+        bench('simple { name }', () => { unpack(msgSimpleEncoded); }),
+        bench('multi { active, age, name }', () => { unpack(msgMultiEncoded); }),
+        bench('nested { address, name }', () => { unpack(msgNestedEncoded); }),
+        bench('array { items[100] }', () => { unpack(msgArrayEncoded); }),
+        bench('large { 6 fields }', () => { unpack(msgLargeEncoded); }),
+        opts
+    );
 });

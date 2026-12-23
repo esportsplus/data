@@ -13,8 +13,10 @@ type AnnotateReturn<R> = R extends Annotatable ? Annotated<R> : R;
 // Higher-order signature so a generic factory (e.g. `trim`) keeps its type
 // parameter through annotation: matching `(...args: A) => R` lets inference
 // carry `R`'s generics, which the mapped `Annotate<V>` erases via `infer R`.
-// The `Annotate<V>` fallback still covers non-factory values.
+// That signature would also drop a factory's own properties (`email.html5`), so a
+// function that has any is matched first. The last one covers non-factory values.
 type Annotator = {
+    <V extends (...args: never) => unknown>(value: V & (keyof V extends never ? never : unknown)): Annotate<V>;
     <A extends unknown[], R>(value: (...args: A) => R): (...args: A) => AnnotateReturn<R>;
     <V>(value: V): Annotate<V>;
 };

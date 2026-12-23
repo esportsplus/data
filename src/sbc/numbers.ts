@@ -15,8 +15,6 @@ const F32 = 0xC8;
 
 const F64 = 0xC7;
 
-const INT = 0xD1;
-
 const NEGATIVE = 0xCE;
 
 const POSITIVE = 0xD0;
@@ -244,4 +242,4 @@ function writeNumber(b: Uint8Array, p: number, v: number): number {
 }
 
 
-export { DECIMAL, F32, F64, INT, NEGATIVE, POSITIVE, readF32, readF64, readScaled, WIDTH, writeNumber };
+export { F32, F64, NEGATIVE, POSITIVE, readF32, readF64, readScaled, WIDTH, writeNumber };

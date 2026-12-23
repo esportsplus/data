@@ -52,13 +52,25 @@ for (let seed = 1; Date.now() < end && result.failures < 10; seed++) {
         let bytes = codec.encode(input), out = codec.decode(bytes);
 
         result.values++;
-        same(out, input) || fail('decoded value differs');
-        codec.computeSize(input) === bytes.length || fail('computeSize differs');
-        same(codec.decodeAt(new Uint8Array([9, ...bytes.subarray(0, 100_000)].concat(bytes.length > 100_000 ? [...bytes.subarray(100_000)] : [])), 1), out) || fail('decodeAt differs');
+        if (!(same(out, input))) {
+            fail('decoded value differs');
+        }
+
+        if (!(codec.computeSize(input) === bytes.length)) {
+            fail('computeSize differs');
+        }
+
+        if (!(same(codec.decodeAt(new Uint8Array([9, ...bytes.subarray(0, 100_000)].concat(bytes.length > 100_000 ? [...bytes.subarray(100_000)] : [])), 1), out))) {
+            fail('decodeAt differs');
+        }
+
 
         if (input && typeof input === 'object' && Object.getPrototypeOf(input) === Object.prototype) {
             for (let key of Object.keys(input)) {
-                same(codec.extractField(bytes, key), input[key]) || fail(`extractField(${key}) differs`);
+                if (!(same(codec.extractField(bytes, key), input[key]))) {
+                    fail(`extractField(${key}) differs`);
+                }
+
             }
         }
 
@@ -76,7 +88,10 @@ for (let seed = 1; Date.now() < end && result.failures < 10; seed++) {
             }
             catch (error) {
                 // Damage may go unnoticed or be reported, but never surface as an engine error.
-                String(error.message).includes('@esportsplus/data') || fail(error.stack);
+                if (!(String(error.message).includes('@esportsplus/data'))) {
+                    fail(error.stack);
+                }
+
             }
         }
     }

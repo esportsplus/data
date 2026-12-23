@@ -145,7 +145,7 @@ function collectAnnotations(node: SchemaNode): JsonSchema | undefined {
     }
 
     if (node.type === 'object' && node.properties !== undefined) {
-        let nested: Record<string, JsonSchema> = Object.create(null);
+        let nested = Object.create(null) as Record<string, JsonSchema>;
 
         for (let i = 0, n = node.properties.length; i < n; i++) {
             let child = node.properties[i] as SchemaNode,
@@ -235,7 +235,7 @@ const toJsonSchema = (node: SchemaNode): JsonSchema => {
         throw new Error('Runtime: toJsonSchema requires a schema node');
     }
 
-    return JSON.parse(generateJsonSchema(node, toConstraints(node)));
+    return JSON.parse(generateJsonSchema(node, toConstraints(node))) as JsonSchema;
 };
 
 

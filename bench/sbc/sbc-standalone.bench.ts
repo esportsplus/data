@@ -1,7 +1,7 @@
 // Standalone benchmark: Codec2 vs MsgPackr
 // Run: vitest bench bench/sbc/sbc-standalone.bench.ts
 
-import { bench, describe } from 'vitest';
+import { it } from 'vitest';
 import { pack, unpack } from 'msgpackr';
 import { codec } from '../../src/sbc';
 
@@ -111,25 +111,31 @@ let freshScenarios: FreshScenario[] = [
 ];
 
 
-describe('Encode', () => {
+it('Encode', async ({ bench }) => {
     for (let s of scenarios) {
-        bench(`Codec2 ${s.name}`, () => { c.encode(s.data); });
-        bench(`MsgPack ${s.name}`, () => { pack(s.data); });
+        await bench.compare(
+            bench(`Codec2 ${s.name}`, () => { c.encode(s.data); }),
+            bench(`MsgPack ${s.name}`, () => { pack(s.data); })
+        );
     }
 });
 
 
-describe('Encode (fresh objects)', () => {
+it('Encode (fresh objects)', async ({ bench }) => {
     for (let s of freshScenarios) {
-        bench(`Codec2 ${s.name}`, () => { c.encode(s.factory()); });
-        bench(`MsgPack ${s.name}`, () => { pack(s.factory()); });
+        await bench.compare(
+            bench(`Codec2 ${s.name}`, () => { c.encode(s.factory()); }),
+            bench(`MsgPack ${s.name}`, () => { pack(s.factory()); })
+        );
     }
 });
 
 
-describe('Decode', () => {
+it('Decode', async ({ bench }) => {
     for (let s of scenarios) {
-        bench(`Codec2 ${s.name}`, () => { c.decode(s.c2Encoded); });
-        bench(`MsgPack ${s.name}`, () => { unpack(s.mpEncoded); });
+        await bench.compare(
+            bench(`Codec2 ${s.name}`, () => { c.decode(s.c2Encoded); }),
+            bench(`MsgPack ${s.name}`, () => { unpack(s.mpEncoded); })
+        );
     }
 });

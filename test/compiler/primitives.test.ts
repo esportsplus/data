@@ -3,8 +3,8 @@ import { createValidator } from '../utils';
 
 
 describe('Primitive Type Validation', () => {
-    describe('string', () => {
-        let validate = createValidator(`
+    describe('string', async () => {
+        let validate = await createValidator(`
             type User = { name: string };
             validator.build<User>();
         `);
@@ -38,8 +38,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('number', () => {
-        let validate = createValidator(`
+    describe('number', async () => {
+        let validate = await createValidator(`
             type Data = { value: number };
             validator.build<Data>();
         `);
@@ -99,8 +99,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('non-nullable number rejects null (F-CORR-12)', () => {
-        let validate = createValidator(`
+    describe('non-nullable number rejects null (F-CORR-12)', async () => {
+        let validate = await createValidator(`
             type Data = { value: number };
             validator.build<Data>();
         `);
@@ -113,8 +113,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('boolean', () => {
-        let validate = createValidator(`
+    describe('boolean', async () => {
+        let validate = await createValidator(`
             type Flags = { active: boolean };
             validator.build<Flags>();
         `);
@@ -211,8 +211,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('nullable boolean', () => {
-        let validate = createValidator(`
+    describe('nullable boolean', async () => {
+        let validate = await createValidator(`
             type Flags = { active: boolean | null };
             validator.build<Flags>();
         `);
@@ -232,8 +232,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('boolean inside a string | boolean union', () => {
-        let validate = createValidator(`
+    describe('boolean inside a string | boolean union', async () => {
+        let validate = await createValidator(`
             type Flags = { active: string | boolean };
             validator.build<Flags>();
         `);
@@ -253,8 +253,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('bigint', () => {
-        let validate = createValidator(`
+    describe('bigint', async () => {
+        let validate = await createValidator(`
             type BigNum = { value: bigint };
             validator.build<BigNum>();
         `);
@@ -274,8 +274,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('Date', () => {
-        let validate = createValidator(`
+    describe('Date', async () => {
+        let validate = await createValidator(`
             type Event = { timestamp: Date };
             validator.build<Event>();
         `);
@@ -308,8 +308,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('branded integer', () => {
-        let validate = createValidator(`
+    describe('branded integer', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type integer = Brand<number, 'integer'>;
             type Data = { count: integer };
@@ -350,8 +350,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('branded float', () => {
-        let validate = createValidator(`
+    describe('branded float', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type float = Brand<number, 'float'>;
             type Data = { value: float };
@@ -379,8 +379,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('optional properties', () => {
-        let validate = createValidator(`
+    describe('optional properties', async () => {
+        let validate = await createValidator(`
             type User = {
                 name: string;
                 age?: number;
@@ -417,10 +417,10 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('nullable types', () => {
+    describe('nullable types', async () => {
         // Note: Union with null is handled via the union type system
         // The validator checks if value matches any union member
-        let validate = createValidator(`
+        let validate = await createValidator(`
             type User = {
                 name: string;
                 nickname: string | null;
@@ -449,8 +449,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('any type', () => {
-        let validate = createValidator(`
+    describe('any type', async () => {
+        let validate = await createValidator(`
             type Data = {
                 value: any;
                 name: string;
@@ -478,8 +478,8 @@ describe('Primitive Type Validation', () => {
         });
     });
 
-    describe('unknown type', () => {
-        let validate = createValidator(`
+    describe('unknown type', async () => {
+        let validate = await createValidator(`
             type Data = {
                 payload: unknown;
                 id: number;
@@ -496,8 +496,8 @@ describe('Primitive Type Validation', () => {
 });
 
 
-describe('Multiple Properties', () => {
-    let validate = createValidator(`
+describe('Multiple Properties', async () => {
+    let validate = await createValidator(`
         type User = {
             age: number;
             email: string;

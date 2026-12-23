@@ -1309,7 +1309,7 @@ function createEncoder<T extends object>(options: StreamOptions<T>): StreamEncod
 
             // Validate keys before touching any state, so a rejected frame leaves the stream usable.
             let inPlace = state !== null && total === state.count,
-                keys: Key[] = new Array(total);
+                keys: Key[] = new Array<Key>(total);
 
             for (let i = 0; i < total; i++) {
                 if (!isRecord(rows[i])) {
@@ -1527,7 +1527,7 @@ function createTree(columns: Column[]): Tree {
 
 // -- Decoder --------------------------------------------------------------------------------------
 
-let rowPrototype = Object.freeze(Object.create(null));
+let rowPrototype = Object.freeze(Object.create(null) as object);
 
 // Generated `row => object` for the current columns. Fields that may be absent are assigned
 // conditionally; every record gets a constructor of its own, hence a stable hidden class.
@@ -1814,7 +1814,7 @@ function createDecoder<T>(options?: { maxRows?: number }): StreamDecoder<T> {
             let coder = new RangeDecoder(frame, header.pos, frame.length),
                 columns = target.columns,
                 contexts = target.contexts,
-                next: Row[] = new Array(target.count),
+                next: Row[] = new Array<Row>(target.count),
                 removed = coder.bit(contexts, HISTORY + 1) ? new Uint8Array(target.count) : null;
 
             for (let row = 0; row < target.count; row++) {

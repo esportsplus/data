@@ -15,18 +15,18 @@ import safeInteger from '../../src/validators/safe-integer';
 import unique from '../../src/validators/unique';
 
 
-function expectPass(fn: (value: unknown, errors: { push(msg: string): void }) => void, value: unknown) {
+function expectPass(fn: (value: unknown, errors: { push(msg: string): void }) => void | Promise<void>, value: unknown) {
     let errors: string[] = [];
 
-    fn(value, { push: (m) => errors.push(m) });
+    void fn(value, { push: (m) => errors.push(m) });
 
     expect(errors).toHaveLength(0);
 }
 
-function expectFail(fn: (value: unknown, errors: { push(msg: string): void }) => void, value: unknown, msg?: string) {
+function expectFail(fn: (value: unknown, errors: { push(msg: string): void }) => void | Promise<void>, value: unknown, msg?: string) {
     let errors: string[] = [];
 
-    fn(value, { push: (m) => errors.push(m) });
+    void fn(value, { push: (m) => errors.push(m) });
 
     expect(errors.length).toBeGreaterThan(0);
 

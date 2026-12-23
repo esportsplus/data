@@ -14,6 +14,10 @@ import { describe, expect, it } from 'vitest';
 import { analyzeRootType } from '../../../src/compiler/type-analyzer';
 import { generateJsonSchema } from '../../../src/json-schema';
 import { schema, toJsonSchema } from '../../../src/runtime/index';
+
+
+// Any part of an emitted schema, for reading nested keywords.
+type Emitted = { [key: string]: Emitted };
 import type { JsonSchema } from '../../../src/types';
 import { compile } from '../../utils';
 
@@ -29,37 +33,37 @@ function findTypeArgument(node: ts.Node): ts.TypeNode | undefined {
     return node.forEachChild(findTypeArgument);
 }
 
-function getRoot(code: string) {
-    let { checker, sourceFile } = compile(`declare function test<T>(): T;\n${code}`),
+async function getRoot(code: string) {
+    let { checker, sourceFile } = await compile(`declare function test<T>(): T;\n${code}`),
         typeNode = findTypeArgument(sourceFile);
 
     if (!typeNode) {
         throw new Error('Proof-of-fix: no type argument found in source');
     }
 
-    return analyzeRootType(typeNode, checker);
+    return await analyzeRootType(typeNode, checker);
 }
 
-function schemaOf(code: string): JsonSchema {
-    return JSON.parse(generateJsonSchema(getRoot(code)));
+async function schemaOf(code: string): Promise<JsonSchema> {
+    return JSON.parse(generateJsonSchema(await getRoot(code)));
 }
 
 
 describe('M5a — __proto__ property is preserved in generated schema', () => {
-    it('emits __proto__ as a real own key in properties', () => {
-        let generated = schemaOf('type T = { __proto__: string; a: number }; test<T>();');
+    it('emits __proto__ as a real own key in properties', async () => {
+        let generated = await schemaOf('type T = { __proto__: string; a: number }; test<T>();');
 
         expect(Object.prototype.hasOwnProperty.call(generated.properties, '__proto__')).toBe(true);
         expect(generated.properties!['__proto__']).toEqual({ type: 'string' });
         expect(generated.required).toEqual(['__proto__', 'a']);
     });
 
-    it('serializes the literal "__proto__" key into the emitted JSON text', () => {
-        expect(generateJsonSchema(getRoot('type T = { __proto__: string }; test<T>();'))).toContain('"__proto__"');
+    it('serializes the literal "__proto__" key into the emitted JSON text', async () => {
+        expect(generateJsonSchema(await getRoot('type T = { __proto__: string }; test<T>();'))).toContain('"__proto__"');
     });
 
-    it('keeps the sibling properties and their schemas intact', () => {
-        let generated = schemaOf('type T = { __proto__: string; a: number }; test<T>();');
+    it('keeps the sibling properties and their schemas intact', async () => {
+        let generated = await schemaOf('type T = { __proto__: string; a: number }; test<T>();');
 
         expect(generated.properties).toEqual(
             expect.objectContaining({ a: { type: 'number' } })
@@ -70,28 +74,28 @@ describe('M5a — __proto__ property is preserved in generated schema', () => {
 
 
 describe('M5b — tuple with a rest element carries the tail schema', () => {
-    it('emits items as the rest element schema with a prefixItems head', () => {
-        let generated = schemaOf('test<[string, ...number[]]>();');
+    it('emits items as the rest element schema with a prefixItems head', async () => {
+        let generated = await schemaOf('test<[string, ...number[]]>();');
 
         expect(generated.items).toEqual({ type: 'number' });
         expect(generated.prefixItems).toEqual([{ type: 'string' }]);
         expect(generated.minItems).toBe(1);
     });
 
-    it('retains the rest type in the serialized schema', () => {
-        expect(JSON.stringify(schemaOf('test<[string, ...number[]]>();'))).toContain('"number"');
+    it('retains the rest type in the serialized schema', async () => {
+        expect(JSON.stringify(await schemaOf('test<[string, ...number[]]>();'))).toContain('"number"');
     });
 
-    it('handles a longer fixed head and an optional fixed element before the rest', () => {
-        let generated = schemaOf('test<[string, number?, ...boolean[]]>();');
+    it('handles a longer fixed head and an optional fixed element before the rest', async () => {
+        let generated = await schemaOf('test<[string, number?, ...boolean[]]>();');
 
         expect(generated.prefixItems).toEqual([{ type: 'string' }, { type: 'number' }]);
         expect(generated.items).toEqual({ type: 'boolean' });
         expect(generated.minItems).toBe(1);
     });
 
-    it('still closes a tuple that has no rest element (items: false)', () => {
-        let generated = schemaOf('test<[string, number?]>();');
+    it('still closes a tuple that has no rest element (items: false)', async () => {
+        let generated = await schemaOf('test<[string, number?]>();');
 
         expect(generated.items).toBe(false);
         expect(generated.prefixItems).toEqual([{ type: 'string' }, { type: 'number' }]);
@@ -107,7 +111,7 @@ describe('M5c — nested runtime annotations are emitted', () => {
                         id: schema.string({ default: 'abc', description: 'the id' })
                     })
                 })
-            ) as any;
+            ) as unknown as Emitted;
 
         expect(generated.properties.nested.properties.id).toEqual({
             default: 'abc',
@@ -122,7 +126,7 @@ describe('M5c — nested runtime annotations are emitted', () => {
                     meta: schema.record(schema.string({ default: 'x' })),
                     tags: schema.array(schema.string({ description: 'a tag' }))
                 })
-            ) as any;
+            ) as unknown as Emitted;
 
         expect(generated.properties.tags.items).toEqual({ description: 'a tag', type: 'string' });
         expect(generated.properties.meta.additionalProperties).toEqual({ default: 'x', type: 'string' });
@@ -137,7 +141,7 @@ describe('M5c — nested runtime annotations are emitted', () => {
                         })
                     })
                 })
-            ) as any;
+            ) as unknown as Emitted;
 
         expect(generated.properties.a.properties.b.properties.c).toEqual({
             default: 'deep',
@@ -148,7 +152,7 @@ describe('M5c — nested runtime annotations are emitted', () => {
     it('still carries the root-level property annotation (no regression)', () => {
         let generated = toJsonSchema(
                 schema.object({ id: schema.string({ default: 'abc', description: 'the id' }) })
-            ) as any;
+            ) as unknown as Emitted;
 
         expect(generated.properties.id).toEqual({ default: 'abc', description: 'the id', type: 'string' });
     });
@@ -158,7 +162,7 @@ describe('M5c — nested runtime annotations are emitted', () => {
                 schema.object({
                     nested: schema.object({ id: schema.string() })
                 })
-            ) as any;
+            ) as unknown as Emitted;
 
         expect(generated.properties.nested).toEqual({
             additionalProperties: false,

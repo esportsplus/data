@@ -43,7 +43,7 @@ describe('createAsyncCache', () => {
         let result = await async.all([1, 2, 3]);
 
         expect(seen.length).toBe(1);
-        expect(seen[0]!.sort()).toEqual([1, 2, 3]);
+        expect(seen[0]!.sort((a, b) => a - b)).toEqual([1, 2, 3]);
         expect(result.get(2)!.hash).toBe(2);
         // Written into the sync cache, so a second call needs no fetch.
         expect(cache.get(3)!.hash).toBe(3);

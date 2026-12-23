@@ -24,4 +24,4 @@ type PathSegment =
 type PathMode = { segments: PathSegment[] };
 
 
-export type { GeneratorContext, PathMode, PathSegment };
+export type { GeneratorContext, PathMode };

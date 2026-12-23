@@ -10,6 +10,7 @@ import { shapeOf } from './shapes';
 import { isPlain, unrepresentable } from './values';
 
 import type { Registry, Shape } from './shapes';
+import type { Instance } from './values';
 import type { Writer } from '../columnar/io';
 
 
@@ -152,7 +153,7 @@ function writeValue(buf: Uint8Array, pos: number, value: unknown): number {
     return unrepresentable(value);
 }
 
-function writeObject(buf: Uint8Array, pos: number, value: object): number {
+function writeObject(buf: Uint8Array, pos: number, value: Instance): number {
     if (Array.isArray(value)) {
         deeper();
         pos = writeArray(buf, pos, value);

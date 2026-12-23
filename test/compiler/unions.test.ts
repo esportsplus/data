@@ -3,8 +3,8 @@ import { createValidator } from '../utils';
 
 
 describe('Literal Type Validation', () => {
-    describe('string literals', () => {
-        let validate = createValidator(`
+    describe('string literals', async () => {
+        let validate = await createValidator(`
             type Status = { value: 'active' | 'inactive' | 'pending' };
             validator.build<Status>();
         `);
@@ -36,8 +36,8 @@ describe('Literal Type Validation', () => {
         });
     });
 
-    describe('number literals', () => {
-        let validate = createValidator(`
+    describe('number literals', async () => {
+        let validate = await createValidator(`
             type Level = { priority: 1 | 2 | 3 };
             validator.build<Level>();
         `);
@@ -61,8 +61,8 @@ describe('Literal Type Validation', () => {
         });
     });
 
-    describe('boolean literals', () => {
-        let validate = createValidator(`
+    describe('boolean literals', async () => {
+        let validate = await createValidator(`
             type Flag = { value: true };
             validator.build<Flag>();
         `);
@@ -80,8 +80,8 @@ describe('Literal Type Validation', () => {
         });
     });
 
-    describe('nullable literals', () => {
-        let validate = createValidator(`
+    describe('nullable literals', async () => {
+        let validate = await createValidator(`
             type Status = { value: 'yes' | 'no' | null };
             validator.build<Status>();
         `);
@@ -107,8 +107,8 @@ describe('Literal Type Validation', () => {
 
 
 describe('Union Type Validation', () => {
-    describe('primitive unions', () => {
-        let validate = createValidator(`
+    describe('primitive unions', async () => {
+        let validate = await createValidator(`
             type Data = { value: string | number };
             validator.build<Data>();
         `);
@@ -133,8 +133,8 @@ describe('Union Type Validation', () => {
         });
     });
 
-    describe('union with null', () => {
-        let validate = createValidator(`
+    describe('union with null', async () => {
+        let validate = await createValidator(`
             type Data = { value: string | null };
             validator.build<Data>();
         `);
@@ -156,8 +156,8 @@ describe('Union Type Validation', () => {
         });
     });
 
-    describe('union with Date', () => {
-        let validate = createValidator(`
+    describe('union with Date', async () => {
+        let validate = await createValidator(`
             type DateOrString = { value: Date | string };
             validator.build<DateOrString>();
         `);
@@ -181,8 +181,8 @@ describe('Union Type Validation', () => {
         });
     });
 
-    describe('complex unions', () => {
-        let validate = createValidator(`
+    describe('complex unions', async () => {
+        let validate = await createValidator(`
             type Value = { data: string | number | boolean | null };
             validator.build<Value>();
         `);
@@ -200,8 +200,8 @@ describe('Union Type Validation', () => {
         });
     });
 
-    describe('union with array', () => {
-        let validate = createValidator(`
+    describe('union with array', async () => {
+        let validate = await createValidator(`
             type Data = { value: string[] | number };
             validator.build<Data>();
         `);
@@ -219,8 +219,8 @@ describe('Union Type Validation', () => {
         });
     });
 
-    describe('union with object', () => {
-        let validate = createValidator(`
+    describe('union with object', async () => {
+        let validate = await createValidator(`
             type Data = { value: { nested: string } | string };
             validator.build<Data>();
         `);
@@ -241,8 +241,8 @@ describe('Union Type Validation', () => {
 
 
 describe('Enum Validation', () => {
-    describe('string enum', () => {
-        let validate = createValidator(`
+    describe('string enum', async () => {
+        let validate = await createValidator(`
             enum Direction {
                 Up = 'UP',
                 Down = 'DOWN',
@@ -275,8 +275,8 @@ describe('Enum Validation', () => {
         });
     });
 
-    describe('numeric enum', () => {
-        let validate = createValidator(`
+    describe('numeric enum', async () => {
+        let validate = await createValidator(`
             enum Priority {
                 Low = 0,
                 Medium = 1,
@@ -308,8 +308,8 @@ describe('Enum Validation', () => {
 
 
 describe('Discriminated Unions', () => {
-    describe('type discriminator', () => {
-        let validate = createValidator(`
+    describe('type discriminator', async () => {
+        let validate = await createValidator(`
             type Success = { type: 'success'; data: string };
             type Error = { type: 'error'; message: string };
             type Result = { result: Success | Error };
@@ -336,8 +336,8 @@ describe('Discriminated Unions', () => {
 
 
 describe('Mixed Literals and Types', () => {
-    describe('literal with type', () => {
-        let validate = createValidator(`
+    describe('literal with type', async () => {
+        let validate = await createValidator(`
             type Value = { data: 'none' | number };
             validator.build<Value>();
         `);
@@ -363,8 +363,8 @@ describe('Mixed Literals and Types', () => {
 });
 
 
-describe('Bigint in Union Validation', () => {
-    let validate = createValidator(`
+describe('Bigint in Union Validation', async () => {
+    let validate = await createValidator(`
         type Data = { value: string | bigint };
         validator.build<Data>();
     `);
@@ -389,8 +389,8 @@ describe('Bigint in Union Validation', () => {
 });
 
 
-describe('Optional Tuple Validation', () => {
-    let validate = createValidator(`
+describe('Optional Tuple Validation', async () => {
+    let validate = await createValidator(`
         type Data = { value: [string, number?] };
         validator.build<Data>();
     `);
@@ -421,8 +421,8 @@ describe('Optional Tuple Validation', () => {
 });
 
 
-describe('Nullable Record Validation', () => {
-    let validate = createValidator(`
+describe('Nullable Record Validation', async () => {
+    let validate = await createValidator(`
         type Data = { value: Record<string, number> | null };
         validator.build<Data>();
     `);
@@ -447,8 +447,8 @@ describe('Nullable Record Validation', () => {
 });
 
 
-describe('Tuple in Union Validation', () => {
-    let validate = createValidator(`
+describe('Tuple in Union Validation', async () => {
+    let validate = await createValidator(`
         type Data = { value: string | [number, string] };
         validator.build<Data>();
     `);
@@ -468,8 +468,8 @@ describe('Tuple in Union Validation', () => {
 
 
 describe('Nested Union Branch Validation (F-004/F-006)', () => {
-    describe('array branch in union', () => {
-        let validate = createValidator(`
+    describe('array branch in union', async () => {
+        let validate = await createValidator(`
             type Data = { value: string[] | number };
             validator.build<Data>();
         `);
@@ -495,8 +495,8 @@ describe('Nested Union Branch Validation (F-004/F-006)', () => {
         });
     });
 
-    describe('object branch in union', () => {
-        let validate = createValidator(`
+    describe('object branch in union', async () => {
+        let validate = await createValidator(`
             type Data = { value: { nested: string } | string };
             validator.build<Data>();
         `);
@@ -522,8 +522,8 @@ describe('Nested Union Branch Validation (F-004/F-006)', () => {
         });
     });
 
-    describe('tuple branch in union', () => {
-        let validate = createValidator(`
+    describe('tuple branch in union', async () => {
+        let validate = await createValidator(`
             type Data = { value: [number, string] | boolean };
             validator.build<Data>();
         `);
@@ -549,8 +549,8 @@ describe('Nested Union Branch Validation (F-004/F-006)', () => {
         });
     });
 
-    describe('record branch in union', () => {
-        let validate = createValidator(`
+    describe('record branch in union', async () => {
+        let validate = await createValidator(`
             type Data = { value: Record<string, number> | string };
             validator.build<Data>();
         `);
@@ -570,8 +570,8 @@ describe('Nested Union Branch Validation (F-004/F-006)', () => {
         });
     });
 
-    describe('mixed complex branches', () => {
-        let validate = createValidator(`
+    describe('mixed complex branches', async () => {
+        let validate = await createValidator(`
             type Data = { value: { kind: 'a'; x: number } | string[] | number };
             validator.build<Data>();
         `);
@@ -609,8 +609,8 @@ describe('Nested Union Branch Validation (F-004/F-006)', () => {
 });
 
 
-describe('Nullable Tuple Validation (F-CORR-13)', () => {
-    let validate = createValidator(`
+describe('Nullable Tuple Validation (F-CORR-13)', async () => {
+    let validate = await createValidator(`
         type Data = { value: [number, string] | null };
         validator.build<Data>();
     `);

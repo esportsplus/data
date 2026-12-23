@@ -41,13 +41,13 @@ function createTrie(): ShapeTrie {
 // Returns null when for-in could surface keys the object does not own (a custom prototype, or a
 // polluted Object.prototype) — callers then work from Object.keys instead.
 function findNode(trie: ShapeTrie, obj: Record<string, unknown>): ShapeNode | null {
-    let proto = Object.getPrototypeOf(obj);
+    let proto = Object.getPrototypeOf(obj) as object | null;
 
     if (proto !== objectProto && proto !== null && Object.getPrototypeOf(proto) !== null) {
         return null;
     }
 
-    for (let _ in proto) {
+    for (let _ in proto as object) {
         return null;
     }
 

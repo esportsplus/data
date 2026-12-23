@@ -110,8 +110,8 @@ describe('build pipeline end-to-end', () => {
         let row = ROWS[i];
 
         describe(row.name, () => {
-            it('accepts its pass vector', () => {
-                let built = evaluateModule(row.source, row.injected, `${row.expression ?? 'validate'}.validate`) as (input: unknown) => Result,
+            it('accepts its pass vector', async () => {
+                let built = await evaluateModule(row.source, row.injected, `${row.expression ?? 'validate'}.validate`) as (input: unknown) => Result,
                     result = built(row.pass.input);
 
                 expect(result.ok).toBe(true);
@@ -121,8 +121,8 @@ describe('build pipeline end-to-end', () => {
                 }
             });
 
-            it('rejects its fail vector with the exact path and message', () => {
-                let built = evaluateModule(row.source, row.injected, `${row.expression ?? 'validate'}.validate`) as (input: unknown) => Result,
+            it('rejects its fail vector with the exact path and message', async () => {
+                let built = await evaluateModule(row.source, row.injected, `${row.expression ?? 'validate'}.validate`) as (input: unknown) => Result,
                     result = built(row.fail.input);
 
                 expect(result.ok).toBe(false);
@@ -132,10 +132,10 @@ describe('build pipeline end-to-end', () => {
     }
 
     describe('toJsonSchema alongside build in one file', () => {
-        it('emits both and shares the hoisted schema', () => {
+        it('emits both and shares the hoisted schema', async () => {
             let source = 'type U = { name: string };\nexport const validate = validator.build<U>();\nexport const schema = validator.toJsonSchema<U>();',
-                schema = evaluateModule(source, {}, 'schema') as Record<string, unknown>,
-                built = evaluateModule(source, {}, 'validate.toJsonSchema()') as Record<string, unknown>;
+                schema = await evaluateModule(source, {}, 'schema') as Record<string, unknown>,
+                built = await evaluateModule(source, {}, 'validate.toJsonSchema()') as Record<string, unknown>;
 
             expect(schema).toEqual(built);
             expect(schema.type).toBe('object');

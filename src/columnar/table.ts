@@ -283,7 +283,7 @@ function fill(node: Node, values: ArrayLike<unknown>, count: number, depth: numb
                 node.kind = TUPLE;
 
                 for (let j = 0, n = lengths[0]!; j < n; j++) {
-                    let column: unknown[] = new Array(count);
+                    let column: unknown[] = new Array<unknown>(count);
 
                     for (let i = 0; i < count; i++) {
                         column[i] = (values[i] as unknown[])[j];
@@ -294,7 +294,7 @@ function fill(node: Node, values: ArrayLike<unknown>, count: number, depth: numb
                 break;
             }
 
-            let flat: unknown[] = new Array(total);
+            let flat: unknown[] = new Array<unknown>(total);
 
             for (let i = 0, p = 0; i < count; i++) {
                 let list = values[i] as unknown[];
@@ -456,7 +456,7 @@ function shred(rows: ArrayLike<Row>, count: number, root: boolean): { columns: C
         let cached = gatherers.get(node);
 
         if (!cached) {
-            gatherers.set(node, cached = new Map());
+            gatherers.set(node, cached = new Map<string, Gatherer>());
         }
 
         let gather = cached.get(signature);
@@ -506,7 +506,7 @@ function shred(rows: ArrayLike<Row>, count: number, root: boolean): { columns: C
 
     return {
         columns: names.map((name) => {
-            let values: unknown[] = new Array(count);
+            let values: unknown[] = new Array<unknown>(count);
 
             for (let i = 0; i < count; i++) {
                 values[i] = Object.hasOwn(rows[i]!, name) ? rows[i]![name] : MISSING;
@@ -879,7 +879,7 @@ function readValues(node: Node, from: Reader, count: number): Decoded {
 
     switch (from.u8()) {
         case ALL_NULL:
-            return new Array(count).fill(null);
+            return new Array<null>(count).fill(null);
 
         case PRESENT:
             break;
@@ -905,7 +905,7 @@ function readValues(node: Node, from: Reader, count: number): Decoded {
         return values;
     }
 
-    let out: unknown[] = new Array(count);
+    let out: unknown[] = new Array<unknown>(count);
 
     for (let i = 0, p = 0; i < count; i++) {
         out[i] = states[i] === 0 ? values[p++] : states[i] === 1 ? null : MISSING;
@@ -924,7 +924,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
         case BIGINT: {
             let high = readDoubles(from, count),
                 low = readDoubles(from, count),
-                out: bigint[] = new Array(count);
+                out: bigint[] = new Array<bigint>(count);
 
             for (let i = 0; i < count; i++) {
                 bigintWords[0] = low[i]!;
@@ -937,7 +937,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
 
         case BOOLEAN: {
             let bits = readDoubles(from, count),
-                out: boolean[] = new Array(count);
+                out: boolean[] = new Array<boolean>(count);
 
             for (let i = 0; i < count; i++) {
                 out[i] = bits[i] === 1;
@@ -952,7 +952,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
 
         case DATE: {
             let times = readDoubles(from, count),
-                out: Date[] = new Array(count);
+                out: Date[] = new Array<Date>(count);
 
             for (let i = 0; i < count; i++) {
                 out[i] = new Date(times[i]!);
@@ -964,10 +964,10 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
         case LIST: {
             let lengths = readDoubles(from, count),
                 items = readValues(node.children[0]!, from, sumLengths(lengths)),
-                out: unknown[][] = new Array(count);
+                out: unknown[][] = new Array<unknown[]>(count);
 
             for (let i = 0, p = 0; i < count; i++) {
-                let list: unknown[] = new Array(lengths[i]!);
+                let list: unknown[] = new Array<unknown>(lengths[i]!);
 
                 for (let j = 0, n = list.length; j < n; j++) {
                     list[j] = items[p++];
@@ -984,7 +984,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
                 total = sumLengths(lengths),
                 keys = readValues(node.children[0]!, from, total),
                 items = readValues(node.children[1]!, from, total),
-                out: Row[] = new Array(count);
+                out: Row[] = new Array<Row>(count);
 
             for (let i = 0, p = 0; i < count; i++) {
                 let row = Object.create(recordPrototype) as Row;
@@ -1019,7 +1019,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
         }
 
         case STRING: {
-            let out: string[] = new Array(count);
+            let out: string[] = new Array<string>(count);
 
             if (node.dictionary) {
                 let codes = readDoubles(from, count),
@@ -1040,7 +1040,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
 
         case TUPLE: {
             let columns: Decoded[] = [],
-                out: unknown[][] = new Array(count),
+                out: unknown[][] = new Array<unknown[]>(count),
                 width = node.children.length;
 
             for (let j = 0; j < width; j++) {
@@ -1048,7 +1048,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
             }
 
             for (let i = 0; i < count; i++) {
-                let list: unknown[] = new Array(width);
+                let list: unknown[] = new Array<unknown>(width);
 
                 for (let j = 0; j < width; j++) {
                     list[j] = columns[j]![i];
@@ -1063,7 +1063,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
         case UNION: {
             let codes = readDoubles(from, count),
                 counts = new Array<number>(node.children.length).fill(0),
-                out: unknown[] = new Array(count);
+                out: unknown[] = new Array<unknown>(count);
 
             for (let i = 0; i < count; i++) {
                 if (counts[codes[i]!] === undefined) {
@@ -1099,7 +1099,7 @@ function readPresent(node: Node, from: Reader, count: number): Decoded {
 function readBinary(node: Node, from: Reader, count: number): unknown[] {
     let types = node.kind === TYPED ? readDoubles(from, count) : null,
         lengths = readDoubles(from, count),
-        out: unknown[] = new Array(count);
+        out: unknown[] = new Array<unknown>(count);
 
     sumLengths(lengths);
 
@@ -1172,7 +1172,7 @@ function builderOf(node: Node): RowBuilder {
 
 // What the generated builder does, for hosts that forbid generated code.
 function buildRows(names: string[], count: number, columns: Decoded[]): Row[] {
-    let out: Row[] = new Array(count);
+    let out: Row[] = new Array<Row>(count);
 
     for (let i = 0; i < count; i++) {
         let row = out[i] = Object.create(recordPrototype) as Row;
@@ -1426,7 +1426,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
             let values = readVector(readers[i]!, vector);
 
             if (selection) {
-                let picked: unknown[] = new Array(selected);
+                let picked: unknown[] = new Array<unknown>(selected);
 
                 for (let j = 0; j < selected; j++) {
                     picked[j] = values[selection[j]!];
@@ -1489,7 +1489,7 @@ function openTable<T>(buf: Uint8Array, offset: number, end: number, maxCells: nu
 
         column(name) {
             let column = columnOf(name),
-                out: unknown[] = new Array(length);
+                out: unknown[] = new Array<unknown>(length);
 
             for (let v = 0; v < vectors; v++) {
                 let start = v * VECTOR,
@@ -1673,7 +1673,7 @@ function readColumn(buf: Uint8Array, pos: number, end: number, maxCells: number)
     }
 
     let node = readTree(from, '', 0),
-        out: unknown[] = new Array(count);
+        out: unknown[] = new Array<unknown>(count);
 
     for (let i = 0; i < count; i += VECTOR) {
         let size = Math.min(VECTOR, count - i),

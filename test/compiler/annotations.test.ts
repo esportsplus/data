@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { min, range } from '../../src/validators';
-import { transformCode } from '../utils';
+import { evaluate, transformCode } from '../utils';
 
 
 type Pojo = { toJsonSchema: () => Record<string, unknown>; validate: Validator };
@@ -15,19 +15,17 @@ const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
 
 // Execute the emitted module (TS-only import/type lines dropped) and return `returns`,
 // injecting any config factories the hoisted consts reference by name.
-function evalModule(source: string, returns: string, injected: Record<string, unknown> = {}): unknown {
-    let body = transformCode(source)
+async function evalModule(source: string, returns: string, injected: Record<string, unknown> = {}): Promise<unknown> {
+    let body = (await transformCode(source))
             .split('\n')
             .filter((line) => !/^\s*import\b/.test(line) && !/^\s*type\b/.test(line))
-            .join('\n'),
-        keys = Object.keys(injected);
+            .join('\n');
 
-    // eslint-disable-next-line no-new-func
-    return new Function(...keys, `${body}\nreturn (${returns});`)(...keys.map((key) => injected[key]));
+    return evaluate(`${body}\nreturn (${returns});`, injected);
 }
 
-function buildPojo(source: string, injected: Record<string, unknown> = {}): Pojo {
-    return evalModule(source, 'built', injected) as Pojo;
+async function buildPojo(source: string, injected: Record<string, unknown> = {}): Promise<Pojo> {
+    return await evalModule(source, 'built', injected) as Pojo;
 }
 
 function properties(pojo: Pojo): Record<string, Record<string, unknown>> {
@@ -37,8 +35,8 @@ function properties(pojo: Pojo): Record<string, Record<string, unknown>> {
 
 describe('compiler annotation extraction', () => {
     describe('schema folding', () => {
-        it('folds .describe(arg) into the property description', () => {
-            let pojo = buildPojo(`
+        it('folds .describe(arg) into the property description', async () => {
+            let pojo = await buildPojo(`
                 type User = { name: string };
                 const built = validator.build<User>({ name: ((_v, _e) => {}).describe('the user name') });
             `);
@@ -46,8 +44,8 @@ describe('compiler annotation extraction', () => {
             expect(properties(pojo).name.description).toBe('the user name');
         });
 
-        it('folds .meta(object) members shallow-merged into the property schema', () => {
-            let pojo = buildPojo(`
+        it('folds .meta(object) members shallow-merged into the property schema', async () => {
+            let pojo = await buildPojo(`
                 type User = { name: string };
                 const built = validator.build<User>({ name: ((_v, _e) => {}).meta({ examples: ['sample'], title: 'Name' }) });
             `);
@@ -56,8 +54,8 @@ describe('compiler annotation extraction', () => {
             expect(properties(pojo).name.examples).toEqual(['sample']);
         });
 
-        it('folds .default(arg) into the property schema as `default`', () => {
-            let pojo = buildPojo(`
+        it('folds .default(arg) into the property schema as `default`', async () => {
+            let pojo = await buildPojo(`
                 type Cfg = { tags: string[] };
                 const built = validator.build<Cfg>({ tags: ((_v, _e) => {}).default([]) });
             `);
@@ -65,8 +63,8 @@ describe('compiler annotation extraction', () => {
             expect(properties(pojo).tags.default).toEqual([]);
         });
 
-        it('folds an annotation chain carried on an array-config element', () => {
-            let pojo = buildPojo(`
+        it('folds an annotation chain carried on an array-config element', async () => {
+            let pojo = await buildPojo(`
                 type A = { name: string };
                 const built = validator.build<A>({ name: [((_v, _e) => {}).describe('via array')] });
             `);
@@ -76,8 +74,8 @@ describe('compiler annotation extraction', () => {
     });
 
     describe('chain peel', () => {
-        it('leaves no .describe/.default/.meta call text in the emitted output', () => {
-            let code = transformCode(`
+        it('leaves no .describe/.default/.meta call text in the emitted output', async () => {
+            let code = await transformCode(`
                 type Mix = { name: string; tags: string[] };
                 const built = validator.build<Mix>({
                     name: ((_v, _e) => {}).describe('d').meta({ title: 't' }),
@@ -92,8 +90,8 @@ describe('compiler annotation extraction', () => {
     });
 
     describe('parse-time default fill', () => {
-        it('fills a missing property with the default and skips its checks', () => {
-            let pojo = buildPojo(`
+        it('fills a missing property with the default and skips its checks', async () => {
+            let pojo = await buildPojo(`
                 type Cfg = { tags: string[] };
                 const built = validator.build<Cfg>({ tags: ((_v, _e) => {}).default([]) });
             `);
@@ -104,8 +102,8 @@ describe('compiler annotation extraction', () => {
             expect(result.data).toEqual({ tags: [] });
         });
 
-        it('hands each call a FRESH array so callers never share one instance', () => {
-            let pojo = buildPojo(`
+        it('hands each call a FRESH array so callers never share one instance', async () => {
+            let pojo = await buildPojo(`
                 type Cfg = { tags: string[] };
                 const built = validator.build<Cfg>({ tags: ((_v, _e) => {}).default([]) });
             `);
@@ -121,7 +119,7 @@ describe('compiler annotation extraction', () => {
     });
 
     describe('annotation-free parity', () => {
-        it('emits a schema byte-identical to the un-annotated structural shape', () => {
+        it('emits a schema byte-identical to the un-annotated structural shape', async () => {
             let expected = {
                 $schema: DRAFT,
                 additionalProperties: false,
@@ -130,7 +128,7 @@ describe('compiler annotation extraction', () => {
                 type: 'object'
             };
 
-            let pojo = buildPojo(`
+            let pojo = await buildPojo(`
                 type Plain = { name: string };
                 const built = validator.build<Plain>();
             `);
@@ -138,8 +136,8 @@ describe('compiler annotation extraction', () => {
             expect(pojo.toJsonSchema()).toEqual(expected);
         });
 
-        it('build<T>().toJsonSchema() equals the standalone validator.toJsonSchema<T>()', () => {
-            let both = evalModule(
+        it('build<T>().toJsonSchema() equals the standalone validator.toJsonSchema<T>()', async () => {
+            let both = await evalModule(
                 `
                 type Plain = { name: string };
                 const built = validator.build<Plain>();
@@ -153,8 +151,8 @@ describe('compiler annotation extraction', () => {
     });
 
     describe('plain-object return', () => {
-        it('returns a non-callable plain object exposing exactly validate + toJsonSchema', () => {
-            let pojo = buildPojo(`
+        it('returns a non-callable plain object exposing exactly validate + toJsonSchema', async () => {
+            let pojo = await buildPojo(`
                 type S = { name: string };
                 const built = validator.build<S>();
             `);
@@ -164,8 +162,8 @@ describe('compiler annotation extraction', () => {
             expect(Object.keys(pojo).sort()).toEqual(['toJsonSchema', 'validate']);
         });
 
-        it('validates through v.validate(input)', () => {
-            let pojo = buildPojo(`
+        it('validates through v.validate(input)', async () => {
+            let pojo = await buildPojo(`
                 type S = { name: string };
                 const built = validator.build<S>();
             `);
@@ -174,8 +172,8 @@ describe('compiler annotation extraction', () => {
             expect((pojo.validate({ name: 42 }) as Result).ok).toBe(false);
         });
 
-        it('returns the hoisted schema const from v.toJsonSchema() on every call', () => {
-            let pojo = buildPojo(`
+        it('returns the hoisted schema const from v.toJsonSchema() on every call', async () => {
+            let pojo = await buildPojo(`
                 type S = { name: string };
                 const built = validator.build<S>();
             `);
@@ -183,15 +181,15 @@ describe('compiler annotation extraction', () => {
             expect(pojo.toJsonSchema()).toBe(pojo.toJsonSchema());
         });
 
-        it('shares one hoisted schema/object across two identical builds', () => {
+        it('shares one hoisted schema/object across two identical builds', async () => {
             let source = `
                 type D = { name: string };
                 const a = validator.build<D>();
                 const b = validator.build<D>();
             `;
 
-            let code = transformCode(source),
-                pair = evalModule(source, '[a, b]') as [Pojo, Pojo];
+            let code = await transformCode(source),
+                pair = await evalModule(source, '[a, b]') as [Pojo, Pojo];
 
             expect((code.match(/toJsonSchema: \(\) =>/g) || []).length).toBe(1);
             expect(pair[0]).toBe(pair[1]);
@@ -205,9 +203,9 @@ describe('compiler annotation extraction', () => {
                 const built = validator.build<As>({ name: async (_v, _e) => { await Promise.resolve(); } });
             `;
 
-            expect(transformCode(source)).toContain('async (_input)');
+            expect(await transformCode(source)).toContain('async (_input)');
 
-            let pojo = buildPojo(source),
+            let pojo = await buildPojo(source),
                 pending = pojo.validate({ name: 'x' });
 
             expect(pending).toBeInstanceOf(Promise);
@@ -217,7 +215,7 @@ describe('compiler annotation extraction', () => {
         // Async detection is now type-based, so an annotation chain no longer hides the
         // asyncness of its parenthesized base: the validator is awaited like any other.
         it('folds the annotation carried on an async config base', async () => {
-            let pojo = buildPojo(`
+            let pojo = await buildPojo(`
                 type As = { name: string };
                 const built = validator.build<As>({ name: (async (_v, _e) => { await Promise.resolve(); }).describe('async field') });
             `);
@@ -241,23 +239,23 @@ describe('compiler annotation extraction', () => {
             });
         `;
 
-        it('fires the custom message from the peeled min() base', () => {
-            let pojo = buildPojo(source, { min, range }),
+        it('fires the custom message from the peeled min() base', async () => {
+            let pojo = await buildPojo(source, { min, range }),
                 result = pojo.validate({ age: 30, name: 'ab' }) as Result;
 
             expect(result.ok).toBe(false);
             expect(result.errors).toContainEqual({ message: 'name too short', path: 'name' });
         });
 
-        it('carries the description and default into the schema', () => {
-            let pojo = buildPojo(source, { min, range });
+        it('carries the description and default into the schema', async () => {
+            let pojo = await buildPojo(source, { min, range });
 
             expect(properties(pojo).name.description).toBe('the display name');
             expect(properties(pojo).name.default).toBe('anon');
         });
 
-        it('fills an absent name with the default', () => {
-            let pojo = buildPojo(source, { min, range }),
+        it('fills an absent name with the default', async () => {
+            let pojo = await buildPojo(source, { min, range }),
                 result = pojo.validate({ age: 30 }) as Result;
 
             expect(result.ok).toBe(true);

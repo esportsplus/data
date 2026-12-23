@@ -3,8 +3,10 @@
 
 
 interface BufferInternal extends Uint8Array {
-    utf8Slice(start: number, end: number): string;
-    utf8Write(str: string, off: number, len: number): number;
+    readBigInt64LE: (off: number) => bigint;
+    utf8Slice: (start: number, end: number) => string;
+    utf8Write: (str: string, off: number, len: number) => number;
+    writeBigInt64LE: (value: bigint, off: number) => number;
 }
 
 
@@ -176,11 +178,11 @@ function browserWriteUtf8(this: Uint8Array, str: string, off: number, _len: numb
 
 
 let readBI64: ((off: number) => bigint) = isNode
-    ? Buffer.prototype.readBigInt64LE
+    ? (Buffer.prototype as unknown as BufferInternal).readBigInt64LE
     : browserReadBI64;
 
 let writeBI64: ((value: bigint, off: number) => number) = isNode
-    ? Buffer.prototype.writeBigInt64LE
+    ? (Buffer.prototype as unknown as BufferInternal).writeBigInt64LE
     : browserWriteBI64;
 
 let writeUtf8: ((str: string, off: number, len: number) => number) = isNode
@@ -213,7 +215,8 @@ function compile<T>(params: string[], body: string, args: unknown[]): T | null {
     }
 
     try {
-        return new Function(...params, body)(...args) as T;
+        // oxlint-disable-next-line typescript/no-implied-eval -- generating code is what this function is for
+        return (new Function(...params, body) as (...args: unknown[]) => T)(...args);
     }
     catch (error) {
         if (!(error instanceof EvalError)) {
@@ -235,7 +238,7 @@ let TYPED_ARRAY_CTORS: (new (buf: ArrayBuffer, off: number, len: number) => Arra
     BigInt64Array, BigUint64Array,
 ];
 
-let TYPED_ARRAY_IDS = new Map<Function, number>();
+let TYPED_ARRAY_IDS = new Map<unknown, number>();
 
 for (let i = 0, n = TYPED_ARRAY_CTORS.length; i < n; i++) {
     TYPED_ARRAY_IDS.set(TYPED_ARRAY_CTORS[i]!, i);
@@ -250,7 +253,6 @@ export {
     compile,
     copyBuf,
     decodeUtf8,
-    isNode,
     readBI64,
     readStr,
     TYPED_ARRAY_BPE,

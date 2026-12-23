@@ -1,7 +1,7 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 let DATE_REGEX = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/,
     DATE_TIME_REGEX = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?$/,
@@ -58,7 +58,7 @@ function isDurationValid(value: string): boolean {
 
 
 const iso: { date: F; dateTime: F; duration: F; time: F; timestamp: F; week: F } = {
-    date: (error?: string): ValidatorFunction<unknown> => {
+    date: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid ISO date';
 
         return (value, errors) => {
@@ -67,7 +67,7 @@ const iso: { date: F; dateTime: F; duration: F; time: F; timestamp: F; week: F }
             }
         };
     },
-    dateTime: (error?: string): ValidatorFunction<unknown> => {
+    dateTime: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid ISO date-time';
 
         return (value, errors) => {
@@ -76,7 +76,7 @@ const iso: { date: F; dateTime: F; duration: F; time: F; timestamp: F; week: F }
             }
         };
     },
-    duration: (error?: string): ValidatorFunction<unknown> => {
+    duration: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid ISO duration';
 
         return (value, errors) => {
@@ -85,17 +85,17 @@ const iso: { date: F; dateTime: F; duration: F; time: F; timestamp: F; week: F }
             }
         };
     },
-    time: (error?: string): ValidatorFunction<unknown> => {
+    time: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid ISO time';
 
         return (value, errors) => check(value, errors, TIME_REGEX, msg);
     },
-    timestamp: (error?: string): ValidatorFunction<unknown> => {
+    timestamp: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid ISO timestamp';
 
         return (value, errors) => check(value, errors, TIMESTAMP_REGEX, msg);
     },
-    week: (error?: string): ValidatorFunction<unknown> => {
+    week: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid ISO week';
 
         return (value, errors) => check(value, errors, WEEK_REGEX, msg);

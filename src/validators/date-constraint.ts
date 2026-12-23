@@ -1,10 +1,10 @@
 import { PACKAGE_NAME } from '~/constants';
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
-type PF = (d: Date, error?: string) => ValidatorFunction<unknown>;
+type PF = (d: Date, error?: string) => (value: unknown, errors: ErrorType) => void;
 
 
 function assertBound(label: string, d: Date): void {
@@ -32,7 +32,7 @@ function dateValue(value: unknown): number | null {
 
 
 let date: { future: F; max: PF; min: PF; past: F; valid: F } = {
-    future: (error?: string): ValidatorFunction<unknown> => {
+    future: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a future date';
 
         return (value, errors) => {
@@ -44,7 +44,7 @@ let date: { future: F; max: PF; min: PF; past: F; valid: F } = {
         };
     },
 
-    max: (d: Date, error?: string): ValidatorFunction<unknown> => {
+    max: (d: Date, error?: string): (value: unknown, errors: ErrorType) => void => {
         assertBound('max', d);
 
         return (value, errors) => {
@@ -56,7 +56,7 @@ let date: { future: F; max: PF; min: PF; past: F; valid: F } = {
         };
     },
 
-    min: (d: Date, error?: string): ValidatorFunction<unknown> => {
+    min: (d: Date, error?: string): (value: unknown, errors: ErrorType) => void => {
         assertBound('min', d);
 
         return (value, errors) => {
@@ -68,7 +68,7 @@ let date: { future: F; max: PF; min: PF; past: F; valid: F } = {
         };
     },
 
-    past: (error?: string): ValidatorFunction<unknown> => {
+    past: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a past date';
 
         return (value, errors) => {
@@ -80,7 +80,7 @@ let date: { future: F; max: PF; min: PF; past: F; valid: F } = {
         };
     },
 
-    valid: (error?: string): ValidatorFunction<unknown> => {
+    valid: (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid date';
 
         return (value, errors) => {

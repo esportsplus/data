@@ -9,8 +9,8 @@ const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
 
 // The compile-time toJsonSchema<T>() hoists the emitted schema as a `const <name> = <json>;`;
 // its body is pure JSON (the emitter's own stringify), so brace-match the first literal and parse.
-function compileSchema(code: string): JsonSchema {
-    let transformed = transformCode(code),
+async function compileSchema(code: string): Promise<JsonSchema> {
+    let transformed = await transformCode(code),
         match = transformed.match(/const\s+\w+\s*=\s*\{/);
 
     if (!match || match.index === undefined) {
@@ -57,8 +57,8 @@ describe('runtime schema builder: enum (the driving case)', () => {
         expect(toJsonSchema(schema.enum(['a', 'b']))).toEqual({ $schema: DRAFT, enum: ['a', 'b'] });
     });
 
-    it('sorts enum values, matching the compile-time literal-union emission', () => {
-        expect(toJsonSchema(schema.enum(['c', 'a', 'b']))).toEqual(compileSchema("validator.toJsonSchema<'c' | 'a' | 'b'>();"));
+    it('sorts enum values, matching the compile-time literal-union emission', async () => {
+        expect(toJsonSchema(schema.enum(['c', 'a', 'b']))).toEqual(await compileSchema("validator.toJsonSchema<'c' | 'a' | 'b'>();"));
     });
 
     it('builds z.enum-from-runtime-ids end to end (registry.ids() -> schema)', () => {
@@ -73,20 +73,20 @@ describe('runtime schema builder: enum (the driving case)', () => {
 });
 
 describe('runtime schema builder: primitive and literal parity', () => {
-    it('string root matches compile-time', () => {
-        expect(toJsonSchema(schema.string())).toEqual(compileSchema('validator.toJsonSchema<string>();'));
+    it('string root matches compile-time', async () => {
+        expect(toJsonSchema(schema.string())).toEqual(await compileSchema('validator.toJsonSchema<string>();'));
     });
 
-    it('number root matches compile-time', () => {
-        expect(toJsonSchema(schema.number())).toEqual(compileSchema('validator.toJsonSchema<number>();'));
+    it('number root matches compile-time', async () => {
+        expect(toJsonSchema(schema.number())).toEqual(await compileSchema('validator.toJsonSchema<number>();'));
     });
 
-    it('boolean root matches compile-time', () => {
-        expect(toJsonSchema(schema.boolean())).toEqual(compileSchema('validator.toJsonSchema<boolean>();'));
+    it('boolean root matches compile-time', async () => {
+        expect(toJsonSchema(schema.boolean())).toEqual(await compileSchema('validator.toJsonSchema<boolean>();'));
     });
 
-    it('literal root matches compile-time', () => {
-        expect(toJsonSchema(schema.literal('hello'))).toEqual(compileSchema("validator.toJsonSchema<'hello'>();"));
+    it('literal root matches compile-time', async () => {
+        expect(toJsonSchema(schema.literal('hello'))).toEqual(await compileSchema("validator.toJsonSchema<'hello'>();"));
     });
 
     it('unknown root emits the empty schema', () => {
@@ -95,7 +95,7 @@ describe('runtime schema builder: primitive and literal parity', () => {
 });
 
 describe('runtime schema builder: composition parity', () => {
-    it('matches the compile-time path for an object/array/record/union composition with default and optional', () => {
+    it('matches the compile-time path for an object/array/record/union composition with default and optional', async () => {
         let node = schema.object({
             count: schema.number({ default: 0 }),
             id: schema.string(),
@@ -104,7 +104,7 @@ describe('runtime schema builder: composition parity', () => {
             tags: schema.array(schema.string(), { optional: true })
         });
 
-        expect(toJsonSchema(node)).toEqual(compileSchema(`
+        expect(toJsonSchema(node)).toEqual(await compileSchema(`
             type Cfg = {
                 count: number;
                 id: string;

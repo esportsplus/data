@@ -37,13 +37,13 @@ describe('Namespace Imports', () => {
     });
 
     describe('visit function detection branches', () => {
-        it('ns.validator.build call matches nested PropertyAccessExpression', () => {
+        it('ns.validator.build call matches nested PropertyAccessExpression', async () => {
             // Verifies: data.validator.build<T>() has the correct AST shape
             // where expression is PAE with .name = 'build'
             // and .expression is PAE with .name = 'validator'
             // and inner .expression is Identifier
             let code = "import * as data from '@esportsplus/data';\ndata.validator.build<{name: string}>();",
-                { sourceFile } = compile(code),
+                { sourceFile } = await compile(code),
                 state = { found: false };
 
             visitValidatorBranch(sourceFile, state);
@@ -53,11 +53,11 @@ describe('Namespace Imports', () => {
     });
 
     describe('namespace-only import resolution', () => {
-        it('namespace-only import IS transformed for validator', () => {
+        it('namespace-only import IS transformed for validator', async () => {
             // A namespace-qualified call carries its type argument, so it is compile-time
             // resolvable and must transform; the base identifier is matched against the
             // package's own namespace binding, resolved from the import declaration
-            let code = transformRaw(
+            let code = await transformRaw(
                 "import * as data from '@esportsplus/data';\n" +
                 'type User = { name: string };\n' +
                 'data.validator.build<User>();\n'
@@ -66,11 +66,11 @@ describe('Namespace Imports', () => {
             expect(code).not.toContain('data.validator.build');
         });
 
-        it('namespace import alongside named import transforms via the namespace binding, not text coincidence', () => {
+        it('namespace import alongside named import transforms via the namespace binding, not text coincidence', async () => {
             // Matching is keyed off the base identifier's own import binding, never off text
             // coincidence with another import's local name - `data` matches because it IS the
             // package's namespace binding, not because `validator` is separately imported
-            let code = transformRaw(
+            let code = await transformRaw(
                 "import { validator } from '@esportsplus/data';\n" +
                 "import * as data from '@esportsplus/data';\n" +
                 'type User = { age: number; name: string };\n' +
@@ -82,8 +82,8 @@ describe('Namespace Imports', () => {
     });
 
     describe('named import still works alongside namespace import', () => {
-        it('named validator.build is still transformed', () => {
-            let code = transformRaw(
+        it('named validator.build is still transformed', async () => {
+            let code = await transformRaw(
                 "import { validator } from '@esportsplus/data';\n" +
                 "import * as data from '@esportsplus/data';\n" +
                 'type User = { age: number; name: string };\n' +

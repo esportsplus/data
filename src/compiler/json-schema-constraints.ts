@@ -133,8 +133,8 @@ function extractArgs(args: ts.NodeArray<ts.Expression>): StaticArg[] | null {
     return result;
 }
 
-function isNamespaceImport(id: ts.Identifier, checker: ts.Checker): boolean {
-    let symbol = checker.getSymbolAtLocation(id);
+async function isNamespaceImport(id: ts.Identifier, checker: ts.Checker): Promise<boolean> {
+    let symbol = await checker.getSymbolAtLocation(id);
 
     if (!symbol) {
         return false;
@@ -147,7 +147,7 @@ function isNamespaceImport(id: ts.Identifier, checker: ts.Checker): boolean {
     }
 
     for (let i = 0, n = declarations.length; i < n; i++) {
-        let declaration = declarations[i].resolve();
+        let declaration = await declarations[i].resolve();
 
         if (declaration !== undefined && ts.isNamespaceImport(declaration)) {
             let importDeclaration = declaration.parent.parent;
@@ -163,6 +163,10 @@ function isNamespaceImport(id: ts.Identifier, checker: ts.Checker): boolean {
     }
 
     return false;
+}
+
+function lowerBound(ir: IRType, value: number): Contribution {
+    return { key: ir === 'string' ? 'minLength' : ir === 'array' ? 'minItems' : 'minimum', kind: 'lower', value };
 }
 
 function mapBuiltin(name: string, variant: string | undefined, ir: IRType, args: StaticArg[]): Contribution[] | null {
@@ -232,36 +236,12 @@ function mapBuiltin(name: string, variant: string | undefined, ir: IRType, args:
         case 'max': {
             let value = numberArg(args, 0);
 
-            if (value === null) {
-                return null;
-            }
-
-            if (ir === 'number' || ir === 'bigint') {
-                return [{ key: 'maximum', kind: 'upper', value }];
-            }
-
-            if (ir === 'string') {
-                return [{ key: 'maxLength', kind: 'upper', value }];
-            }
-
-            return [{ key: 'maxItems', kind: 'upper', value }];
+            return value === null ? null : [upperBound(ir, value)];
         }
         case 'min': {
             let value = numberArg(args, 0);
 
-            if (value === null) {
-                return null;
-            }
-
-            if (ir === 'number' || ir === 'bigint') {
-                return [{ key: 'minimum', kind: 'lower', value }];
-            }
-
-            if (ir === 'string') {
-                return [{ key: 'minLength', kind: 'lower', value }];
-            }
-
-            return [{ key: 'minItems', kind: 'lower', value }];
+            return value === null ? null : [lowerBound(ir, value)];
         }
         case 'multipleOf': {
             let value = numberArg(args, 0);
@@ -308,15 +288,7 @@ function mapBuiltin(name: string, variant: string | undefined, ir: IRType, args:
                 return null;
             }
 
-            if (ir === 'number' || ir === 'bigint') {
-                return [{ key: 'minimum', kind: 'lower', value: lower }, { key: 'maximum', kind: 'upper', value: upper }];
-            }
-
-            if (ir === 'string') {
-                return [{ key: 'minLength', kind: 'lower', value: lower }, { key: 'maxLength', kind: 'upper', value: upper }];
-            }
-
-            return [{ key: 'minItems', kind: 'lower', value: lower }, { key: 'maxItems', kind: 'upper', value: upper }];
+            return [lowerBound(ir, lower), upperBound(ir, upper)];
         }
         case 'safeInteger': {
             if (ir !== 'number') {
@@ -429,11 +401,11 @@ function propertyName(name: ts.PropertyName): string | null {
     return null;
 }
 
-function recognizeCallee(
+async function recognizeCallee(
     call: ts.CallExpression,
     namedTable: Map<string, string>,
     checker: ts.Checker
-): { name: string; variant?: string } | null {
+): Promise<{ name: string; variant?: string } | null> {
     let callee = call.expression;
 
     if (ts.isIdentifier(callee)) {
@@ -452,14 +424,14 @@ function recognizeCallee(
                 return { name: canonical, variant: callee.name.text };
             }
 
-            if (isNamespaceImport(base, checker)) {
+            if (await isNamespaceImport(base, checker)) {
                 return { name: callee.name.text };
             }
 
             return null;
         }
 
-        if (ts.isPropertyAccessExpression(base) && ts.isIdentifier(base.expression) && isNamespaceImport(base.expression, checker)) {
+        if (ts.isPropertyAccessExpression(base) && ts.isIdentifier(base.expression) && await isNamespaceImport(base.expression, checker)) {
             return { name: base.name.text, variant: callee.name.text };
         }
     }
@@ -602,13 +574,17 @@ function toIR(type: AnalyzedProperty['type']): IRType | null {
     return null;
 }
 
+function upperBound(ir: IRType, value: number): Contribution {
+    return { key: ir === 'string' ? 'maxLength' : ir === 'array' ? 'maxItems' : 'maximum', kind: 'upper', value };
+}
 
-const extractConfig = (
+
+const extractConfig = async (
     configArg: ts.Expression,
     root: AnalyzedProperty,
     sourceFile: ts.SourceFile,
     checker: ts.Checker
-): { annotations: Map<string, Annotations>; constraints: Map<string, JsonSchema> } => {
+): Promise<{ annotations: Map<string, Annotations>; constraints: Map<string, JsonSchema> }> => {
     let annotations = new Map<string, Annotations>(),
         constraints = new Map<string, JsonSchema>();
 
@@ -674,22 +650,27 @@ const extractConfig = (
             continue;
         }
 
-        let contributions: Contribution[] = [];
+        let bases: ts.CallExpression[] = [],
+            contributions: Contribution[] = [];
 
         for (let j = 0, m = calls.length; j < m; j++) {
             let base = peelAnnotations(calls[j], sourceFile).base;
 
-            if (!ts.isCallExpression(base)) {
-                continue;
+            if (ts.isCallExpression(base)) {
+                bases.push(base);
             }
+        }
 
-            let recognized = recognizeCallee(base, namedTable, checker);
+        let callees = await Promise.all(bases.map((base) => recognizeCallee(base, namedTable, checker)));
+
+        for (let j = 0, m = bases.length; j < m; j++) {
+            let recognized = callees[j];
 
             if (!recognized) {
                 continue;
             }
 
-            let args = extractArgs(base.arguments);
+            let args = extractArgs(bases[j].arguments);
 
             if (args === null) {
                 continue;

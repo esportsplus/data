@@ -1,3 +1,13 @@
 {
-    "extends": "@esportsplus/typescript/tsconfig.package.dev.json"
+    "extends": "@esportsplus/typescript/tsconfig.package.dev.json",
+    "tsc-guard": {
+        "deadcode": {
+            "ignore": [
+                "package.json#esbuild",
+                "package.json#typescript",
+                "package.json#vite"
+            ]
+        },
+        "duplicates": { "severity": "warn" }
+    }
 }

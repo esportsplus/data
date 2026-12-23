@@ -1,7 +1,7 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 let HTTP_REGEX = /^https?:\/\/[^\s]+$/,
     HTTPS_REGEX = /^https:\/\/[^\s]+$/;
@@ -25,7 +25,7 @@ function isValidHttpsUrl(value: string): boolean {
         // "https:///"; require a parsed host just like the general url() validator.
         return parsed.protocol === 'https:' && parsed.hostname.length > 0;
     }
-    catch {
+    catch (_error) {
         return false;
     }
 }
@@ -36,14 +36,14 @@ function isValidUrl(value: string): boolean {
 
         return true;
     }
-    catch {
+    catch (_error) {
         return false;
     }
 }
 
 
 const url: F & { http: F; https: F } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid URL';
 
         return (value, errors) => {
@@ -53,12 +53,12 @@ const url: F & { http: F; https: F } = Object.assign(
         };
     },
     {
-        http: (error?: string): ValidatorFunction<unknown> => {
+        http: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid HTTP URL';
 
             return (value, errors) => check(value, errors, HTTP_REGEX, msg);
         },
-        https: (error?: string): ValidatorFunction<unknown> => {
+        https: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid HTTPS URL';
 
             return (value, errors) => {

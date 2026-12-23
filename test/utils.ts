@@ -1,6 +1,10 @@
 import type { Plugin, ScratchResult } from '@esportsplus/typescript/compiler';
 import { coordinator, languageService } from '@esportsplus/typescript/compiler';
+import { compileFunction } from 'node:vm';
 import plugin from '../src/compiler/index';
+
+
+type GeneratedValidate = (input: unknown) => { ok: boolean; data: Record<string, unknown>; errors?: Array<{ message: string; path: string }> };
 
 
 const EXPORT_PREFIX = /^\s*export\s+/;
@@ -17,25 +21,25 @@ const TYPE_LINE = /^\s*(export\s+)?type\b/;
 
 
 // Fixtures must be modules so local type aliases such as Node do not merge with DOM globals.
-function compile(code: string, fileName: string = FILE_NAME): ScratchResult {
+function compile(code: string, fileName: string = FILE_NAME): Promise<ScratchResult> {
     return languageService.scratch(fileName, code + '\nexport {};');
 }
 
-function transformCode(code: string): string {
+function transformCode(code: string): Promise<string> {
     return transformRaw(PACKAGE_IMPORT + code);
 }
 
 // Same pipeline as transformCode without the package-import prefix, for cases that supply their
 // own imports (or deliberately omit them).
-function transformRaw(code: string): string {
+function transformRaw(code: string): Promise<string> {
     return transformWith([plugin], code);
 }
 
-function transformWith(plugins: Plugin[], code: string): string {
-    let { checker, program, sourceFile } = compile(code),
-        shared = new Map();
+async function transformWith(plugins: Plugin[], code: string): Promise<string> {
+    let { checker, program, sourceFile } = await compile(code),
+        result = await coordinator.transform(plugins, code, sourceFile, { checker, program }, ROOT, new Map());
 
-    return coordinator.transform(plugins, code, sourceFile, { checker, program }, ROOT, shared).code;
+    return result.code;
 }
 
 // Transforms against the REAL project program (the tsconfig the vite/ts-patch plugins use),
@@ -43,16 +47,21 @@ function transformWith(plugins: Plugin[], code: string): string {
 // compile() collapses cross-module function aliases to `any`, which hides a config entry's return
 // type and defeats transformer classification. `code` supplies its own imports; the fixture is a
 // virtual file under src/ so `./…` specifiers resolve against sibling modules.
-function transformProject(code: string): string {
+async function transformProject(code: string): Promise<string> {
     let configPath = languageService.findConfig(ROOT) ?? '',
         fileName = ROOT + '/src/__compiler-project-fixture.ts',
-        updated = languageService.update(configPath, fileName, code),
-        sourceFile = updated.program.getSourceFile(fileName) ?? languageService.parse(fileName, code),
-        result = coordinator.transform([plugin], code, sourceFile, { checker: updated.checker, program: updated.program }, ROOT, new Map());
+        updated = await languageService.update(configPath, fileName, code);
 
-    languageService.invalidate(configPath, fileName);
+    try {
+        let sourceFile = await updated.program.getSourceFile(fileName) ?? await languageService.parse(fileName, code),
+            result = await coordinator.transform([plugin], code, sourceFile, { checker: updated.checker, program: updated.program }, ROOT, new Map());
 
-    return result.code;
+        return result.code;
+    }
+    finally {
+        updated.release();
+        languageService.invalidate(configPath, fileName);
+    }
 }
 
 // build<T>() now compiles to a hoisted plain object `{ toJsonSchema, validate }`, so unwrap
@@ -61,8 +70,8 @@ function transformProject(code: string): string {
 // default factories), so execute the emitted PRELUDE (imports dropped) up to and including the
 // build POJO literal, then return that object's `validate`; user type declarations and the
 // replaced call statement follow the POJO and are never evaluated.
-function createValidator(code: string): (input: unknown) => { ok: boolean; data: Record<string, unknown>; errors?: Array<{ message: string; path: string }> } {
-    let transformed = transformCode(code),
+async function createValidator(code: string): Promise<GeneratedValidate> {
+    let transformed = await transformCode(code),
         match = transformed.match(/const\s+(\w+)\s*=\s*\{\s*toJsonSchema:/);
 
     if (!match || match.index === undefined) {
@@ -103,8 +112,15 @@ function createValidator(code: string): (input: unknown) => { ok: boolean; data:
 
     let prelude = transformed.slice(0, end).replace(/^\s*import\b.*$/gm, '');
 
-    // eslint-disable-next-line no-new-func
-    return new Function(`${prelude}\nreturn ${name}.validate;`)();
+    return evaluate(`${prelude}\nreturn ${name}.validate;`) as GeneratedValidate;
+}
+
+// Runs generated code as a function body, with `injected` as its parameters.
+function evaluate(body: string, injected: Record<string, unknown> = {}): unknown {
+    let keys = Object.keys(injected),
+        run = compileFunction(body, keys) as (...args: unknown[]) => unknown;
+
+    return run(...keys.map((key) => injected[key]));
 }
 
 // Executes the WHOLE emitted module rather than extracting one binding, so a case can assert
@@ -112,17 +128,15 @@ function createValidator(code: string): (input: unknown) => { ok: boolean; data:
 // stripped `validator.set` registrations, a build POJO and a toJsonSchema const side by side).
 // `injected` supplies the runtime values the emitted module imports; `expression` names what
 // to hand back.
-function evaluateModule(code: string, injected: Record<string, unknown> = {}, expression: string = 'validate'): unknown {
-    let body = transformCode(code)
+async function evaluateModule(code: string, injected: Record<string, unknown> = {}, expression: string = 'validate'): Promise<unknown> {
+    let body = (await transformCode(code))
             .split(String.fromCharCode(10))
             .filter((line) => !IMPORT_LINE.test(line) && !TYPE_LINE.test(line))
             .map((line) => line.replace(EXPORT_PREFIX, ''))
-            .join(String.fromCharCode(10)),
-        keys = Object.keys(injected);
+            .join(String.fromCharCode(10));
 
-    // eslint-disable-next-line no-new-func
-    return new Function(...keys, body + String.fromCharCode(10) + 'return ' + expression + ';')(...keys.map((key) => injected[key]));
+    return evaluate(body + String.fromCharCode(10) + 'return ' + expression + ';', injected);
 }
 
 
-export { compile, createValidator, evaluateModule, transformCode, transformProject, transformRaw, transformWith };
+export { compile, createValidator, evaluate, evaluateModule, transformCode, transformProject, transformRaw, transformWith };

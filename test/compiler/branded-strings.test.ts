@@ -1,4 +1,4 @@
-import { createValidator, transformCode } from '../utils';
+import { createValidator, evaluate, transformCode } from '../utils';
 import { describe, expect, it } from 'vitest';
 
 
@@ -11,8 +11,8 @@ type ValidationResult = { data: unknown; errors?: Array<{ message: string; path:
 // a brand body inlined into the validate closure can reference outer-scope module symbols
 // (e.g. a regex const) that createValidator's prelude slice drops, and a surviving
 // `validator.set(...)` statement throws ReferenceError here once the import is removed.
-function build(source: string): Validate {
-    let code = transformCode(source),
+async function build(source: string): Promise<Validate> {
+    let code = await transformCode(source),
         match = code.match(/const\s+(\w+)\s*=\s*\{\s*toJsonSchema:/);
 
     if (!match) {
@@ -23,21 +23,21 @@ function build(source: string): Validate {
         .replace(/^\s*import\b.*$/gm, '')
         .replace(/^\s*type\b.*$/gm, '');
 
-    return new Function(`${body}\nreturn ${match[1]}.validate;`)() as Validate;
+    return evaluate(`${body}\nreturn ${match[1]}.validate;`) as Validate;
 }
 
-function run(source: string): void {
-    let body = transformCode(source)
+async function run(source: string): Promise<void> {
+    let body = (await transformCode(source))
         .replace(/^\s*import\b.*$/gm, '')
         .replace(/^\s*type\b.*$/gm, '');
 
-    new Function(body)();
+    evaluate(body);
 }
 
 
 describe('Branded Strings (Template Literal Types)', () => {
-    describe('template literal type', () => {
-        let validate = createValidator(`
+    describe('template literal type', async () => {
+        let validate = await createValidator(`
             type Email = \`\${string}@\${string}\`;
             type User = { email: Email; name: string };
             validator.build<User>();
@@ -79,8 +79,8 @@ describe('Branded Strings (Template Literal Types)', () => {
         });
     });
 
-    describe('multiple template literal types', () => {
-        let validate = createValidator(`
+    describe('multiple template literal types', async () => {
+        let validate = await createValidator(`
             type Email = \`\${string}@\${string}\`;
             type URL = \`https://\${string}\`;
             type Contact = { email: Email; website: URL };
@@ -102,19 +102,19 @@ describe('Branded Strings (Template Literal Types)', () => {
     });
 
     describe('branded string without custom validator', () => {
-        it('fails the build: nothing would prove the brand', () => {
-            expect(() => transformCode(`
+        it('fails the build: nothing would prove the brand', async () => {
+            await expect(() => transformCode(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Slug = Brand<string, 'slug'>;
                 type Post = { slug: Slug; title: string };
                 validator.build<Post>();
-            `)).toThrow(/brand 'slug' \(at 'slug'\) has no validator\.set\(\) registration/);
+            `)).rejects.toThrow(/brand 'slug' \(at 'slug'\) has no validator\.set\(\) registration/);
         });
     });
 
     describe('generated code', () => {
-        it('produces typeof string check for template literal type', () => {
-            let code = transformCode(`
+        it('produces typeof string check for template literal type', async () => {
+            let code = await transformCode(`
                 type Email = \`\${string}@\${string}\`;
                 type User = { email: Email };
                 validator.build<User>();
@@ -124,8 +124,8 @@ describe('Branded Strings (Template Literal Types)', () => {
             expect(code).toContain('string');
         });
 
-        it('does not contain validator.build in output', () => {
-            let code = transformCode(`
+        it('does not contain validator.build in output', async () => {
+            let code = await transformCode(`
                 type Email = \`\${string}@\${string}\`;
                 type User = { email: Email };
                 validator.build<User>();
@@ -134,8 +134,8 @@ describe('Branded Strings (Template Literal Types)', () => {
             expect(code).not.toContain('validator.build');
         });
 
-        it('produces a function in output', () => {
-            let code = transformCode(`
+        it('produces a function in output', async () => {
+            let code = await transformCode(`
                 type Email = \`\${string}@\${string}\`;
                 type User = { email: Email };
                 validator.build<User>();
@@ -147,8 +147,8 @@ describe('Branded Strings (Template Literal Types)', () => {
 });
 
 describe('Brand registration and consumption', () => {
-    describe('emitted code (C1: registration reads real source)', () => {
-        let code = transformCode(`
+    describe('emitted code (C1: registration reads real source)', async () => {
+        let code = await transformCode(`
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;
             type ErrorType = { push(message: string): void };
@@ -177,8 +177,8 @@ describe('Brand registration and consumption', () => {
     });
 
     describe('runtime behavior (C1: brands actually applied)', () => {
-        it('rejects invalid input for a string brand', () => {
-            let validate = build(`
+        it('rejects invalid input for a string brand', async () => {
+            let validate = await build(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Slug = Brand<string, 'slug'>;
                 type ErrorType = { push(message: string): void };
@@ -196,8 +196,8 @@ describe('Brand registration and consumption', () => {
             expect(bad.errors![0].path).toBe('slug');
         });
 
-        it('rejects invalid input for a number brand', () => {
-            let validate = build(`
+        it('rejects invalid input for a number brand', async () => {
+            let validate = await build(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Positive = Brand<number, 'positive'>;
                 type ErrorType = { push(message: string): void };
@@ -215,7 +215,7 @@ describe('Brand registration and consumption', () => {
         });
 
         it('promotes to async and rejects invalid input for an async brand', async () => {
-            let validate = build(`
+            let validate = await build(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Handle = Brand<string, 'handle'>;
                 type ErrorType = { push(message: string): void };
@@ -238,8 +238,8 @@ describe('Brand registration and consumption', () => {
             expect(good.ok).toBe(true);
         });
 
-        it('applies two brands registered in one file', () => {
-            let validate = build(`
+        it('applies two brands registered in one file', async () => {
+            let validate = await build(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Slug = Brand<string, 'slug'>;
                 type Positive = Brand<number, 'positive'>;
@@ -255,8 +255,8 @@ describe('Brand registration and consumption', () => {
             expect(validate({ slug: 'abcd', amount: -1 }).ok).toBe(false);
         });
 
-        it('applies a brand whose body references an outer-scope const', () => {
-            let validate = build(`
+        it('applies a brand whose body references an outer-scope const', async () => {
+            let validate = await build(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Email = Brand<string, 'email'>;
                 type ErrorType = { push(message: string): void };
@@ -281,8 +281,8 @@ describe('Brand registration and consumption', () => {
             type ErrorType = { push(message: string): void };
         `;
 
-        it('validates a branded object structurally, then against its registration', () => {
-            let validate = build(`${prelude}
+        it('validates a branded object structurally, then against its registration', async () => {
+            let validate = await build(`${prelude}
                 type Money = Brand<{ amount: number; currency: string }, 'money'>;
                 type Order = { price: Money };
                 validator.set((value: Money, errors: ErrorType) => { if (value.amount < 0) { errors.push('negative'); } });
@@ -295,8 +295,8 @@ describe('Brand registration and consumption', () => {
             expect(validate({ price: { amount: -1, currency: 'usd' } }).errors).toEqual([{ message: 'negative', path: 'price' }]);
         });
 
-        it('accepts both values of a branded boolean and applies its registration', () => {
-            let validate = build(`${prelude}
+        it('accepts both values of a branded boolean and applies its registration', async () => {
+            let validate = await build(`${prelude}
                 type Flag = Brand<boolean, 'flag'>;
                 type Settings = { on: Flag };
                 validator.set((value: Flag, errors: ErrorType) => { if (value !== true) { errors.push('must be set'); } });
@@ -308,8 +308,8 @@ describe('Brand registration and consumption', () => {
             expect(validate({ on: 'x' }).errors).toEqual([{ message: 'must be true or false', path: 'on' }]);
         });
 
-        it('checks a branded literal union against its literals, then its registration', () => {
-            let validate = build(`${prelude}
+        it('checks a branded literal union against its literals, then its registration', async () => {
+            let validate = await build(`${prelude}
                 type Level = Brand<'high' | 'low', 'level'>;
                 type Alarm = { level: Level };
                 validator.set((value: Level, errors: ErrorType) => { if (value === 'high') { errors.push('too loud'); } });
@@ -321,8 +321,8 @@ describe('Brand registration and consumption', () => {
             expect(validate({ level: 'medium' }).errors).toEqual([{ message: 'invalid literal type', path: 'level' }]);
         });
 
-        it('skips the registration for null on a nullable brand', () => {
-            let validate = build(`${prelude}
+        it('skips the registration for null on a nullable brand', async () => {
+            let validate = await build(`${prelude}
                 type Slug = Brand<string, 'slug'>;
                 type Post = { slug: Slug | null };
                 validator.set((value: Slug, errors: ErrorType) => { if (value.length < 3) { errors.push('slug too short'); } });
@@ -333,8 +333,8 @@ describe('Brand registration and consumption', () => {
             expect(validate({ slug: 'ab' }).errors).toEqual([{ message: 'slug too short', path: 'slug' }]);
         });
 
-        it('applies a brand on a union member', () => {
-            let validate = build(`${prelude}
+        it('applies a brand on a union member', async () => {
+            let validate = await build(`${prelude}
                 type Flag = Brand<boolean, 'flag'>;
                 type Settings = { on: Flag | number };
                 validator.set((value: Flag, errors: ErrorType) => { if (value !== true) { errors.push('must be set'); } });
@@ -346,45 +346,45 @@ describe('Brand registration and consumption', () => {
             expect(validate({ on: false }).ok).toBe(false);
         });
 
-        it('fails the build for an unregistered brand nested anywhere', () => {
-            expect(() => transformCode(`${prelude}
+        it('fails the build for an unregistered brand nested anywhere', async () => {
+            await expect(() => transformCode(`${prelude}
                 type Money = Brand<{ amount: number }, 'money'>;
                 type Cart = { items: { price: Money }[] };
                 validator.build<Cart>();
-            `)).toThrow(/brand 'money' .* has no validator\.set\(\) registration[\s\S]*:\d+:\d+/);
+            `)).rejects.toThrow(/brand 'money' .* has no validator\.set\(\) registration[\s\S]*:\d+:\d+/);
         });
 
-        it('fails the build for a primitive intersected with an object, which no value can prove', () => {
-            expect(() => transformCode(`
+        it('fails the build for a primitive intersected with an object, which no value can prove', async () => {
+            await expect(() => transformCode(`
                 type Tagged = string & { tag: number };
                 type Data = { t: Tagged };
                 validator.build<Data>();
-            `)).toThrow(/cannot validate 't'/);
+            `)).rejects.toThrow(/cannot validate 't'/);
         });
 
-        it('still emits a JSON Schema for an unregistered brand', () => {
-            expect(() => transformCode(`${prelude}
+        it('still emits a JSON Schema for an unregistered brand', async () => {
+            await expect(transformCode(`${prelude}
                 type Slug = Brand<string, 'slug'>;
                 type Post = { slug: Slug };
                 validator.toJsonSchema<Post>();
-            `)).not.toThrow();
+            `)).resolves.not.toThrow();
         });
     });
 
     describe('module transformation (C2: no ReferenceError, no stub throw)', () => {
-        it('transforms and runs a set+build file without ReferenceError', () => {
-            expect(() => build(`
+        it('transforms and runs a set+build file without ReferenceError', async () => {
+            await expect(build(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Slug = Brand<string, 'slug'>;
                 type ErrorType = { push(message: string): void };
                 type Post = { slug: Slug };
                 validator.set((value: Slug, errors: ErrorType) => { if (value.length < 3) { errors.push('slug too short'); } });
                 validator.build<Post>();
-            `)).not.toThrow();
+            `)).resolves.not.toThrow();
         });
 
-        it('transforms and runs a set-only file cleanly (no early return, no stub throw)', () => {
-            let code = transformCode(`
+        it('transforms and runs a set-only file cleanly (no early return, no stub throw)', async () => {
+            let code = await transformCode(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Slug = Brand<string, 'slug'>;
                 type ErrorType = { push(message: string): void };
@@ -395,18 +395,18 @@ describe('Brand registration and consumption', () => {
             expect(code).not.toContain('validator.set');
             expect(code).not.toMatch(/import\s*\{[^}]*\bvalidator\b[^}]*\}/);
 
-            expect(() => run(`
+            await expect(run(`
                 type Brand<T, B extends string> = T & { __brand: B };
                 type Slug = Brand<string, 'slug'>;
                 type ErrorType = { push(message: string): void };
                 validator.set((value: Slug, errors: ErrorType) => { if (value.length < 3) { errors.push('too short'); } });
                 const marker = 42;
-            `)).not.toThrow();
+            `)).resolves.not.toThrow();
         });
     });
 
-    describe('F-009: branded validator body preserves strings and property names', () => {
-        let code = transformCode(`
+    describe('F-009: branded validator body preserves strings and property names', async () => {
+        let code = await transformCode(`
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;
             type ErrorType = { push(message: string): void };

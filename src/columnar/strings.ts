@@ -19,7 +19,7 @@ const MAX_DICTIONARY = 65536;
 
 
 let cacheCodes = new Uint32Array(CACHE),
-    cacheKeys: (string | undefined)[] = new Array(CACHE).fill(undefined),
+    cacheKeys: (string | undefined)[] = new Array<string | undefined>(CACHE).fill(undefined),
     lengths = new Float64Array(1024);
 
 

@@ -13,16 +13,16 @@ let fixturesDir = fileURLToPath(new URL('./fixtures', import.meta.url));
 
 
 // Whether an expression resolves to the package's `validator`, through any binding
-function receiver(checker: ts.Checker, program: ts.Program): (expression: ts.Expression) => boolean {
-    let targets = new Set(references.exported(checker, program, PACKAGE_NAME, 'validator').map(references.key));
+async function receiver(checker: ts.Checker, program: ts.Program): Promise<(expression: ts.Expression) => Promise<boolean>> {
+    let targets = new Set((await references.exported(checker, program, PACKAGE_NAME, 'validator')).map(references.key));
 
     return (expression) => references.denotes(checker, program, expression, targets);
 }
 
 
 describe('Plugin self-assertion', () => {
-    it('passes silently when the detected call is consumed', () => {
-        let code = transformRaw(
+    it('passes silently when the detected call is consumed', async () => {
+        let code = await transformRaw(
             "import { validator } from '@esportsplus/data';\n" +
             'type User = { name: string };\n' +
             'const validate = validator.build<User>();\n'
@@ -32,24 +32,24 @@ describe('Plugin self-assertion', () => {
         expect(code).toContain('=>');
     });
 
-    it('throws a named build-time error on a surviving aliased build call', () => {
-        let run = () => transformRaw(
+    it('throws a named build-time error on a surviving aliased build call', async () => {
+        let run = async () => await transformRaw(
             "import { validator as v } from '@esportsplus/data';\n" +
             'const built = v.build();\n'
         );
 
         // Asserts the file:line:col contract, not the harness's fixture file name.
-        expect(run).toThrow(/untransformed build call at .+\.ts:2:\d+/);
-        expect(run).toThrow(/@esportsplus\/data:/);
+        await expect(run).rejects.toThrow(/untransformed build call at .+\.ts:2:\d+/);
+        await expect(run).rejects.toThrow(/@esportsplus\/data:/);
     });
 
-    it('drives the scanner directly and reports file:line:col of the survivor', () => {
-        let { checker, program, sourceFile } = compile(
+    it('drives the scanner directly and reports file:line:col of the survivor', async () => {
+        let { checker, program, sourceFile } = await compile(
             "import { validator as v } from '@esportsplus/data';\n" +
             'const built = v.build();\n'
         );
 
-        let survivors = findUntransformed(sourceFile, receiver(checker, program), new Set());
+        let survivors = await findUntransformed(sourceFile, await receiver(checker, program), new Set());
 
         expect(survivors).toHaveLength(1);
         expect(survivors[0].method).toBe('build');
@@ -57,12 +57,12 @@ describe('Plugin self-assertion', () => {
         expect(survivors[0].column).toBeGreaterThan(0);
     });
 
-    it('reports no survivors when every consumable site was consumed', () => {
+    it('reports no survivors when every consumable site was consumed', async () => {
         let code =
                 "import { validator } from '@esportsplus/data';\n" +
                 'type User = { name: string };\n' +
                 'const validate = validator.build<User>();\n',
-            { checker, program, sourceFile } = compile(code),
+            { checker, program, sourceFile } = await compile(code),
             consumed = new Set<ts.Node>();
 
         visitCalls(sourceFile, (node) => {
@@ -71,7 +71,7 @@ describe('Plugin self-assertion', () => {
             }
         });
 
-        expect(findUntransformed(sourceFile, receiver(checker, program), consumed)).toHaveLength(0);
+        expect(await findUntransformed(sourceFile, await receiver(checker, program), consumed)).toHaveLength(0);
     });
 });
 

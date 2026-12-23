@@ -1,22 +1,23 @@
 // Runtime classification shared by the message and the columnar encoders, so both accept and reject
 // exactly the same values.
 
-let hasOwn = Object.prototype.hasOwnProperty;
+// Any object, record or class instance.
+type Instance = { constructor?: unknown };
 
 
-function isPlain(value: object): boolean {
-    let ctor = (value as { constructor?: unknown }).constructor;
+function isPlain(value: Instance): boolean {
+    let ctor = value.constructor;
 
     if (ctor === Object || ctor === undefined) {
         return true;
     }
 
     // A record may have a field called `constructor`; its prototype then tells it from an instance.
-    if (!hasOwn.call(value, 'constructor')) {
+    if (!Object.hasOwn(value, 'constructor')) {
         return false;
     }
 
-    let proto = Object.getPrototypeOf(value);
+    let proto = Object.getPrototypeOf(value) as unknown;
 
     return proto === null || Object.getPrototypeOf(proto) === null;
 }
@@ -29,3 +30,4 @@ function unrepresentable(value: unknown): never {
 
 
 export { isPlain, unrepresentable };
+export type { Instance };

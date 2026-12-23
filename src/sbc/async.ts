@@ -129,4 +129,4 @@ const createAsyncCache = <K, V>(cache: Cache<K, V>, fetch: Fetch<K, V>): AsyncCa
 
 
 export { createAsyncCache };
-export type { AsyncCache, Fetch };
+export type { AsyncCache };

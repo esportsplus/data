@@ -104,7 +104,15 @@ describe('range coder', () => {
                 encoder = new RangeEncoder(out);
 
             for (let [kind, value] of ops) {
-                kind === 0 ? encoder.bit(contexts, 0, value) : kind === 1 ? encoder.direct(value, 16) : encoder.tree(contexts, 1, 6, value);
+                if (kind === 0) {
+                    encoder.bit(contexts, 0, value);
+                }
+                else if (kind === 1) {
+                    encoder.direct(value, 16);
+                }
+                else {
+                    encoder.tree(contexts, 1, 6, value);
+                }
             }
 
             encoder.finish();

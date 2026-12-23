@@ -22,24 +22,24 @@ const BUILD_VALIDATE = 'validate.validate';
 
 
 describe('H5 — validator config is not silently dropped and async is detected by type', () => {
-    it('rejects a non-object-literal config with a clear compile error', () => {
-        expect(() => transformCode(`
+    it('rejects a non-object-literal config with a clear compile error', async () => {
+        await expect(() => transformCode(`
             type User = { name: string };
             const cfg = { name: (value, errors) => { errors.push('from variable'); } };
             validator.build<User>(cfg);
-        `)).toThrow(/inline object literal/);
+        `)).rejects.toThrow(/inline object literal/);
     });
 
-    it('rejects a spread config entry instead of dropping it', () => {
-        expect(() => transformCode(`
+    it('rejects a spread config entry instead of dropping it', async () => {
+        await expect(() => transformCode(`
             type User = { name: string };
             const extra = { name: (value, errors) => { errors.push('spread ran'); } };
             validator.build<User>({ ...extra });
-        `)).toThrow(/spread/i);
+        `)).rejects.toThrow(/spread/i);
     });
 
-    it('runs a shorthand property entry', () => {
-        let validate = evaluateModule(`
+    it('runs a shorthand property entry', async () => {
+        let validate = await evaluateModule(`
             type User = { name: string };
             const name = (value, errors) => { errors.push('shorthand ran'); };
             export const validate = validator.build<User>({ name });
@@ -51,8 +51,8 @@ describe('H5 — validator config is not silently dropped and async is detected 
         expect(result.errors).toEqual([{ message: 'shorthand ran', path: 'name' }]);
     });
 
-    it('runs a statically-computed property entry', () => {
-        let validate = evaluateModule(`
+    it('runs a statically-computed property entry', async () => {
+        let validate = await evaluateModule(`
             type User = { name: string };
             const check = (value, errors) => { errors.push('computed ran'); };
             export const validate = validator.build<User>({ ['name']: check });
@@ -64,13 +64,13 @@ describe('H5 — validator config is not silently dropped and async is detected 
         expect(result.errors).toEqual([{ message: 'computed ran', path: 'name' }]);
     });
 
-    it('rejects a dynamically-computed property key instead of dropping it', () => {
-        expect(() => transformCode(`
+    it('rejects a dynamically-computed property key instead of dropping it', async () => {
+        await expect(() => transformCode(`
             type User = { name: string };
             const k = 'name';
             const check = (value, errors) => { errors.push('dynamic ran'); };
             validator.build<User>({ [k]: check });
-        `)).toThrow(/computed key/);
+        `)).rejects.toThrow(/computed key/);
     });
 
     it('detects and awaits an async validator held in an identifier', async () => {
@@ -83,9 +83,9 @@ describe('H5 — validator config is not silently dropped and async is detected 
             export const validate = validator.build<User>({ name: asyncCheck });
         `;
 
-        expect(transformCode(source)).toContain('async (_input)');
+        expect(await transformCode(source)).toContain('async (_input)');
 
-        let validate = evaluateModule(source, {}, BUILD_VALIDATE) as Validate,
+        let validate = await evaluateModule(source, {}, BUILD_VALIDATE) as Validate,
             pending = validate({ name: 'bad' });
 
         expect(pending).toBeInstanceOf(Promise);
@@ -99,7 +99,7 @@ describe('H5 — validator config is not silently dropped and async is detected 
 
 
 describe('H6 — scope/control-flow and dedup safety', () => {
-    it('contains a bare return in a brand body (does not escape the validator)', () => {
+    it('contains a bare return in a brand body (does not escape the validator)', async () => {
         let source = `
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;
@@ -108,7 +108,7 @@ describe('H6 — scope/control-flow and dedup safety', () => {
             validator.set((value: Slug, errors: ErrorType) => { if (value.length < 3) { errors.push('too short'); return; } });
             export const validate = validator.build<Post>();
         `,
-            validate = evaluateModule(source, {}, BUILD_VALIDATE) as Validate,
+            validate = await evaluateModule(source, {}, BUILD_VALIDATE) as Validate,
             result = validate({ slug: 'ab' }) as Result;
 
         expect(result).toBeDefined();
@@ -118,8 +118,8 @@ describe('H6 — scope/control-flow and dedup safety', () => {
         expect((validate({ slug: 'abcd' }) as Result).ok).toBe(true);
     });
 
-    it('preserves the value when a brand body returns early without an error', () => {
-        let validate = createValidator(`
+    it('preserves the value when a brand body returns early without an error', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;
             type ErrorType = { push(message: string): void };
@@ -133,8 +133,8 @@ describe('H6 — scope/control-flow and dedup safety', () => {
         expect(result.data).toEqual({ slug: 'skip' });
     });
 
-    it('persists a value reassignment made by a brand body', () => {
-        let validate = createValidator(`
+    it('persists a value reassignment made by a brand body', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;
             type ErrorType = { push(message: string): void };
@@ -148,26 +148,26 @@ describe('H6 — scope/control-flow and dedup safety', () => {
         expect(result.data).toEqual({ slug: 'padded' });
     });
 
-    it('refuses a config that captures a function-local binding', () => {
-        expect(() => transformCode(`
+    it('refuses a config that captures a function-local binding', async () => {
+        await expect(() => transformCode(`
             type User = { name: string };
             const validate = (() => {
                 const minLen = 5;
                 return validator.build<User>({ name: min(minLen, 'too short') });
             })();
-        `)).toThrow(/function-local/);
+        `)).rejects.toThrow(/function-local/);
     });
 
-    it('refuses a config that references a later lexical declaration (TDZ)', () => {
-        expect(() => transformCode(`
+    it('refuses a config that references a later lexical declaration (TDZ)', async () => {
+        await expect(() => transformCode(`
             type User = { name: string };
             export const built = validator.build<User>({ name: min(LIMIT, 'too short') });
             const LIMIT = 5;
-        `)).toThrow(/before its initialization/);
+        `)).rejects.toThrow(/before its initialization/);
     });
 
-    it('keeps two same-named local aliases of different shapes distinct', () => {
-        let built = evaluateModule(`
+    it('keeps two same-named local aliases of different shapes distinct', async () => {
+        let built = await evaluateModule(`
             function f() {
                 type User = { a: string };
                 return validator.build<User>();
@@ -191,16 +191,16 @@ describe('H6 — scope/control-flow and dedup safety', () => {
 
 
 describe('H7 — validators are no wider than the declared type', () => {
-    it('rejects any input for a root never type', () => {
-        let validate = createValidator('validator.build<never>();');
+    it('rejects any input for a root never type', async () => {
+        let validate = await createValidator('validator.build<never>();');
 
         expect(validate(123).ok).toBe(false);
         expect(validate(null).ok).toBe(false);
         expect(validate(undefined).ok).toBe(false);
     });
 
-    it('rejects a required never property', () => {
-        let validate = createValidator(`
+    it('rejects a required never property', async () => {
+        let validate = await createValidator(`
             type Data = { bad: never; name: string };
             validator.build<Data>();
         `);
@@ -209,8 +209,8 @@ describe('H7 — validators are no wider than the declared type', () => {
         expect(validate({ name: 'x' }).ok).toBe(false);
     });
 
-    it('accepts an absent optional never property and rejects a present one', () => {
-        let validate = createValidator(`
+    it('accepts an absent optional never property and rejects a present one', async () => {
+        let validate = await createValidator(`
             type Data = { bad?: never; name: string };
             validator.build<Data>();
         `);
@@ -219,8 +219,8 @@ describe('H7 — validators are no wider than the declared type', () => {
         expect(validate({ bad: 'anything', name: 'x' }).ok).toBe(false);
     });
 
-    it('validates a template-literal type against its pattern', () => {
-        let validate = createValidator(`
+    it('validates a template-literal type against its pattern', async () => {
+        let validate = await createValidator(`
             type T = \`\${number}px\`;
             type Data = { v: T };
             validator.build<Data>();
@@ -231,8 +231,8 @@ describe('H7 — validators are no wider than the declared type', () => {
         expect(validate({ v: 12 }).ok).toBe(false);
     });
 
-    it('validates a template with multiple string spans', () => {
-        let validate = createValidator(`
+    it('validates a template with multiple string spans', async () => {
+        let validate = await createValidator(`
             type Email = \`\${string}@\${string}\`;
             type Data = { email: Email };
             validator.build<Data>();
@@ -242,8 +242,8 @@ describe('H7 — validators are no wider than the declared type', () => {
         expect(validate({ email: 'no-at-sign' }).ok).toBe(false);
     });
 
-    it('enforces the exact value of a bigint literal', () => {
-        let validate = createValidator(`
+    it('enforces the exact value of a bigint literal', async () => {
+        let validate = await createValidator(`
             type Data = { v: 10n };
             validator.build<Data>();
         `);
@@ -253,8 +253,8 @@ describe('H7 — validators are no wider than the declared type', () => {
         expect(validate({ v: 10 }).ok).toBe(false);
     });
 
-    it('enforces each value of a bigint literal union', () => {
-        let validate = createValidator(`
+    it('enforces each value of a bigint literal union', async () => {
+        let validate = await createValidator(`
             type Data = { v: 10n | 20n };
             validator.build<Data>();
         `);
@@ -268,9 +268,9 @@ describe('H7 — validators are no wider than the declared type', () => {
 
 describe('M9 — plugin detection resolves the real package binding', () => {
 
-    it('does not register a brand from a shadowing local that shares the imported alias', () => {
+    it('does not register a brand from a shadowing local that shares the imported alias', async () => {
         // The shadow never registers, so the brand is left without a registration at all
-        expect(() => createValidator(`
+        await expect(() => createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;
             type ErrorType = { push(message: string): void };
@@ -280,11 +280,11 @@ describe('M9 — plugin detection resolves the real package binding', () => {
                 validator.set((value: Slug, errors: ErrorType) => { errors.push('shadow brand'); });
             }
             validator.build<Post>();
-        `)).toThrow(/brand 'slug' .* has no validator\.set\(\) registration/);
+        `)).rejects.toThrow(/brand 'slug' .* has no validator\.set\(\) registration/);
     });
 
-    it('still registers a brand from the real imported alias', () => {
-        let transformed = transformRaw(`
+    it('still registers a brand from the real imported alias', async () => {
+        let transformed = await transformRaw(`
             import { validator as v } from '@esportsplus/data';
             type Brand<T, B extends string> = T & { __brand: B };
             type Slug = Brand<string, 'slug'>;

@@ -19,7 +19,7 @@ const WARM = 4;
 
 
 // One word past the largest vector so the straddling read never leaves the array.
-let kernels: (Kernel | null)[] = new Array(33 * 4).fill(null),
+let kernels: (Kernel | null)[] = new Array<Kernel | null>(33 * 4).fill(null),
     uses = new Uint32Array(33 * 4),
     words = new Uint32Array(VECTOR + 2),
     wordBytes = new Uint8Array(words.buffer),

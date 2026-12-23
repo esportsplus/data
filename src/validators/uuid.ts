@@ -1,7 +1,7 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type FN = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 
 let GENERAL_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -13,10 +13,10 @@ function check(value: unknown, errors: { push(message: string): void }, re: RegE
     }
 }
 
-function factory(version: string): FN {
+function factory(version: string): F {
     let re = new RegExp(`^[0-9a-f]{8}-[0-9a-f]{4}-${version}[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, 'i');
 
-    return (error?: string): ValidatorFunction<unknown> => {
+    return (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || `must be a valid UUID v${version}`;
 
         return (value, errors) => check(value, errors, re, msg);
@@ -24,8 +24,8 @@ function factory(version: string): FN {
 }
 
 
-const uuid: FN & { v1: FN; v2: FN; v3: FN; v4: FN; v5: FN; v6: FN; v7: FN; v8: FN } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+const uuid: F & { v1: F; v2: F; v3: F; v4: F; v5: F; v6: F; v7: F; v8: F } = Object.assign(
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid UUID';
 
         return (value, errors) => check(value, errors, GENERAL_REGEX, msg);

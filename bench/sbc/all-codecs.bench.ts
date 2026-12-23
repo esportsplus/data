@@ -1,7 +1,7 @@
 // Comparative benchmark: Codec2 vs Protobuf vs MsgPackr
 // Run: vitest bench bench/sbc/all-codecs.bench.ts
 
-import { bench, describe } from 'vitest';
+import { it } from 'vitest';
 import { pack, unpack } from 'msgpackr';
 import { codec as codec2Factory } from '../../src/sbc';
 import protobuf from 'protobufjs';
@@ -134,19 +134,23 @@ for (let s of scenarios) {
 }
 
 
-describe('Encode', () => {
+it('Encode', async ({ bench }) => {
     for (let s of scenarios) {
-        bench(`Codec2 ${s.name}`, () => { codec2.encode(s.data); });
-        bench(`Proto ${s.name}`, () => { s.pbType.encode(s.pbType.fromObject(s.data)).finish(); });
-        bench(`MsgPack ${s.name}`, () => { pack(s.data); });
+        await bench.compare(
+            bench(`Codec2 ${s.name}`, () => { codec2.encode(s.data); }),
+            bench(`Proto ${s.name}`, () => { s.pbType.encode(s.pbType.fromObject(s.data)).finish(); }),
+            bench(`MsgPack ${s.name}`, () => { pack(s.data); })
+        );
     }
 });
 
 
-describe('Decode', () => {
+it('Decode', async ({ bench }) => {
     for (let s of scenarios) {
-        bench(`Codec2 ${s.name}`, () => { codec2.decode(s.c2Enc); });
-        bench(`Proto ${s.name}`, () => { s.pbType.toObject(s.pbType.decode(s.pbEnc)); });
-        bench(`MsgPack ${s.name}`, () => { unpack(s.mpEnc); });
+        await bench.compare(
+            bench(`Codec2 ${s.name}`, () => { codec2.decode(s.c2Enc); }),
+            bench(`Proto ${s.name}`, () => { s.pbType.toObject(s.pbType.decode(s.pbEnc)); }),
+            bench(`MsgPack ${s.name}`, () => { unpack(s.mpEnc); })
+        );
     }
 });

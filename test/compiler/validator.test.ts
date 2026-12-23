@@ -2,29 +2,27 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { min } from '../../src/validators';
-import { createValidator, transformCode } from '../utils';
+import { createValidator, evaluate, transformCode } from '../utils';
 
 
-type Result = { data: any; errors?: Array<{ message: string; path: string }>; ok: boolean };
+type Result = { data: Record<string, unknown>; errors?: Array<{ message: string; path: string }>; ok: boolean };
 
 
 // Config suites reference hoisted `const v_… = min(…)` consts that createValidator strips,
 // so execute the full emitted module with the factory injected (mirrors config.test.ts).
-function build(source: string, injected: Record<string, unknown> = {}): (input: unknown) => Result {
-    let body = transformCode(source)
+async function build(source: string, injected: Record<string, unknown> = {}): Promise<(input: unknown) => Result> {
+    let body = (await transformCode(source))
             .split('\n')
             .filter((line) => !/^\s*import\b/.test(line) && !/^\s*type\b/.test(line))
-            .join('\n'),
-        keys = Object.keys(injected);
+            .join('\n');
 
-    // eslint-disable-next-line no-new-func
-    return new Function(...keys, `${body}\nreturn validate.validate;`)(...keys.map((key) => injected[key])) as (input: unknown) => Result;
+    return evaluate(`${body}\nreturn validate.validate;`, injected) as (input: unknown) => Result;
 }
 
 
 describe('Output construction never mutates input', () => {
-    describe('frozen input (C5)', () => {
-        let validate = createValidator(`
+    describe('frozen input (C5)', async () => {
+        let validate = await createValidator(`
             type Data = { n: number };
             validator.build<Data>();
         `);
@@ -46,8 +44,8 @@ describe('Output construction never mutates input', () => {
         });
     });
 
-    describe('zero mutation of caller object (C5)', () => {
-        let validate = createValidator(`
+    describe('zero mutation of caller object (C5)', async () => {
+        let validate = await createValidator(`
             type Data = { n: number };
             validator.build<Data>();
         `);
@@ -74,8 +72,8 @@ describe('Output construction never mutates input', () => {
         });
     });
 
-    describe('coercion lands in data, not input (C5/C15)', () => {
-        let validate = createValidator(`
+    describe('coercion lands in data, not input (C5/C15)', async () => {
+        let validate = await createValidator(`
             type Data = { n: number };
             validator.build<Data>();
         `);
@@ -93,8 +91,8 @@ describe('Output construction never mutates input', () => {
 });
 
 
-describe('Strict number coercion (C15)', () => {
-    let validate = createValidator(`
+describe('Strict number coercion (C15)', async () => {
+    let validate = await createValidator(`
         type Data = { n: number };
         validator.build<Data>();
     `);
@@ -152,8 +150,8 @@ describe('Strict number coercion (C15)', () => {
 });
 
 
-describe('Union branch speculation is isolated (C6)', () => {
-    let validate = createValidator(`
+describe('Union branch speculation is isolated (C6)', async () => {
+    let validate = await createValidator(`
         type A = { a: number; kind: 'a' };
         type B = { b: string; kind: 'b' };
         type Data = { v: A | B };
@@ -179,8 +177,8 @@ describe('Union branch speculation is isolated (C6)', () => {
 });
 
 
-describe('Root guard never throws (C7)', () => {
-    let validate = createValidator(`
+describe('Root guard never throws (C7)', async () => {
+    let validate = await createValidator(`
         type Data = { n: number };
         validator.build<Data>();
     `);
@@ -206,8 +204,8 @@ describe('Root guard never throws (C7)', () => {
 });
 
 
-describe('__proto__ property lands as an own key (C16)', () => {
-    let validate = createValidator(`
+describe('__proto__ property lands as an own key (C16)', async () => {
+    let validate = await createValidator(`
         type Data = { "__proto__": string };
         validator.build<Data>();
     `);
@@ -222,8 +220,8 @@ describe('__proto__ property lands as an own key (C16)', () => {
 });
 
 
-describe('Map validation builds a fresh, own-key container', () => {
-    let validate = createValidator(`
+describe('Map validation builds a fresh, own-key container', async () => {
+    let validate = await createValidator(`
         type Data = { m: Map<string, number> };
         validator.build<Data>();
     `);
@@ -257,8 +255,8 @@ describe('Map validation builds a fresh, own-key container', () => {
 });
 
 
-describe('Set validation builds a fresh, own-value container', () => {
-    let validate = createValidator(`
+describe('Set validation builds a fresh, own-value container', async () => {
+    let validate = await createValidator(`
         type Data = { s: Set<number> };
         validator.build<Data>();
     `);
@@ -281,8 +279,8 @@ describe('Record validation copies own keys only', () => {
         delete (Object.prototype as Record<string, unknown>)[poison];
     });
 
-    it('omits an enumerable property inherited from Object.prototype', () => {
-        let validate = createValidator(`
+    it('omits an enumerable property inherited from Object.prototype', async () => {
+        let validate = await createValidator(`
             type Data = { r: Record<string, number> };
             validator.build<Data>();
         `);
@@ -295,8 +293,8 @@ describe('Record validation copies own keys only', () => {
         expect(Object.keys(result.data.r as object)).toEqual(['a']);
     });
 
-    it('places an own __proto__ key via defineProperty without mutating the prototype', () => {
-        let validate = createValidator(`
+    it('places an own __proto__ key via defineProperty without mutating the prototype', async () => {
+        let validate = await createValidator(`
             type Data = { r: Record<string, { a: number }> };
             validator.build<Data>();
         `);
@@ -311,8 +309,8 @@ describe('Record validation copies own keys only', () => {
 
 
 describe('Record key type is resolved through brands', () => {
-    it('copies entries for a plain string key', () => {
-        let validate = createValidator(`
+    it('copies entries for a plain string key', async () => {
+        let validate = await createValidator(`
             type Data = { r: Record<string, number> };
             validator.build<Data>();
         `);
@@ -323,8 +321,8 @@ describe('Record key type is resolved through brands', () => {
         expect(result.data.r).toEqual({ a: 1, b: 2 });
     });
 
-    it('copies entries when the key is a branded string, checking each key against the brand', () => {
-        let validate = createValidator(`
+    it('copies entries when the key is a branded string, checking each key against the brand', async () => {
+        let validate = await createValidator(`
             type Brand<T, B extends string> = T & { __brand: B };
             type Key = Brand<string, 'Key'>;
             type ErrorType = { push(message: string): void };
@@ -344,8 +342,8 @@ describe('Record key type is resolved through brands', () => {
         expect(bad.errors).toEqual([{ message: 'bad key', path: 'r.long' }]);
     });
 
-    it('checks a template literal record key against its pattern', () => {
-        let validate = createValidator(`
+    it('checks a template literal record key against its pattern', async () => {
+        let validate = await createValidator(`
             type Data = { r: Record<\`id_\${number}\`, string> };
             validator.build<Data>();
         `);
@@ -357,7 +355,7 @@ describe('Record key type is resolved through brands', () => {
 
 
 describe('Nullable non-union property short-circuits null (E-P1)', () => {
-    it('accepts null without invoking the configured validator', () => {
+    it('accepts null without invoking the configured validator', async () => {
         let calls = 0,
             counted = (...args: unknown[]) => {
                 let inner = (min as (...a: unknown[]) => (value: unknown, errors: unknown) => void)(...args);
@@ -369,7 +367,7 @@ describe('Nullable non-union property short-circuits null (E-P1)', () => {
                 };
             };
 
-        let validate = build(
+        let validate = await build(
             `type Data = { value: number | null };
              const validate = validator.build<Data>({ value: counted(3) });`,
             { counted }
@@ -382,8 +380,8 @@ describe('Nullable non-union property short-circuits null (E-P1)', () => {
         expect(calls).toBe(0);
     });
 
-    it('still runs the configured validator for a present value', () => {
-        let validate = build(
+    it('still runs the configured validator for a present value', async () => {
+        let validate = await build(
             `type Data = { value: number | null };
              const validate = validator.build<Data>({ value: min(3, 'too small') });`,
             { min }
@@ -396,8 +394,8 @@ describe('Nullable non-union property short-circuits null (E-P1)', () => {
 
 
 describe('__proto__ read goes through an own-property probe (validator-proto-property-reads)', () => {
-    it('reports an optional __proto__ ABSENT when the input has no own __proto__', () => {
-        let validate = createValidator(`
+    it('reports an optional __proto__ ABSENT when the input has no own __proto__', async () => {
+        let validate = await createValidator(`
             type Data = { a: number; "__proto__"?: { x: number } };
             validator.build<Data>();
         `);
@@ -409,8 +407,8 @@ describe('__proto__ read goes through an own-property probe (validator-proto-pro
         expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
     });
 
-    it('validates a genuine own __proto__ and places it under an own key', () => {
-        let validate = createValidator(`
+    it('validates a genuine own __proto__ and places it under an own key', async () => {
+        let validate = await createValidator(`
             type Data = { "__proto__"?: { x: number } };
             validator.build<Data>();
         `);
@@ -423,8 +421,8 @@ describe('__proto__ read goes through an own-property probe (validator-proto-pro
         expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
     });
 
-    it('applies a __proto__ default when the input has no own __proto__', () => {
-        let validate = build(`
+    it('applies a __proto__ default when the input has no own __proto__', async () => {
+        let validate = await build(`
             type Data = { "__proto__": number };
             const validate = validator.build<Data>({ "__proto__": ((_v, _e) => {}).default(7) });
         `);
@@ -436,8 +434,8 @@ describe('__proto__ read goes through an own-property probe (validator-proto-pro
         expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
     });
 
-    it('treats inherited constructor and toString as absent (own-property presence only)', () => {
-        let validate = createValidator(`
+    it('treats inherited constructor and toString as absent (own-property presence only)', async () => {
+        let validate = await createValidator(`
             type Data = { a: number; "constructor"?: { x: number }; "toString"?: { x: number } };
             validator.build<Data>();
         `);
@@ -449,8 +447,8 @@ describe('__proto__ read goes through an own-property probe (validator-proto-pro
         expect(Object.getPrototypeOf(result.data)).toBe(Object.prototype);
     });
 
-    it('validates an own constructor property when the input carries one', () => {
-        let validate = createValidator(`
+    it('validates an own constructor property when the input carries one', async () => {
+        let validate = await createValidator(`
             type Data = { "constructor"?: { x: number } };
             validator.build<Data>();
         `);

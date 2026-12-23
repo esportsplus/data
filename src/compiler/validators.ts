@@ -1,4 +1,4 @@
-import { ast, checker as checkers, references } from '@esportsplus/typescript/compiler';
+import { ast, references } from '@esportsplus/typescript/compiler';
 import { ts } from '@esportsplus/typescript';
 import { PACKAGE_NAME } from '../constants';
 import { resolveBrandedType } from './type-analyzer';
@@ -24,6 +24,9 @@ type Registrations = {
     validators: Map<string, BrandedValidator>;
 };
 
+// The symbol of every identifier a registration's body reads
+type Symbols = Map<ts.Node, ts.Symbol | undefined>;
+
 
 // Sentinels are control characters that cannot occur in user source: the value parameter and
 // each `errors.push(...)` call are AST-resolved in parse() and replaced with a sentinel that
@@ -35,22 +38,31 @@ const MESSAGE_PLACEHOLDER = String.fromCharCode(2) + '__DYNAMIC_MESSAGE__' + Str
 const VALUE_SENTINEL = String.fromCharCode(0);
 
 
-// Every validator.set() registration in a program snapshot, by brand
-let registry = new WeakMap<ts.Program, Map<string, Registration[]>>();
+// Every validator.set() registration in a program snapshot, by brand; concurrent transforms of the
+// program share the one search
+let registry = new WeakMap<ts.Program, Promise<Map<string, Registration[]>>>();
 
 
-function collectParamRefs(node: ts.Node, paramSymbol: ts.Symbol | undefined, checker: ts.Checker, base: number, spans: [number, number][]): void {
-    if (paramSymbol && ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === paramSymbol) {
+function collectIdentifiers(node: ts.Node, identifiers: ts.Node[]): void {
+    if (ts.isIdentifier(node)) {
+        identifiers.push(node);
+    }
+
+    node.forEachChild((child) => collectIdentifiers(child, identifiers));
+}
+
+function collectParamRefs(node: ts.Node, paramSymbol: ts.Symbol | undefined, symbols: Symbols, base: number, spans: [number, number][]): void {
+    if (paramSymbol && ts.isIdentifier(node) && symbols.get(node) === paramSymbol) {
         spans.push([node.getStart() - base, node.getEnd() - base]);
     }
 
-    node.forEachChild((child) => collectParamRefs(child, paramSymbol, checker, base, spans));
+    node.forEachChild((child) => collectParamRefs(child, paramSymbol, symbols, base, spans));
 }
 
 // Collect every `<errorsParam>.push(...)` call, resolving the receiver against the second
 // parameter's symbol (AST, never text). A matched call is not descended into, so a push nested
 // inside another push's argument is left to that outer push's marker.
-function collectPushCalls(node: ts.Node, errorsSymbol: ts.Symbol | undefined, checker: ts.Checker, calls: ts.CallExpression[]): void {
+function collectPushCalls(node: ts.Node, errorsSymbol: ts.Symbol | undefined, symbols: Symbols, calls: ts.CallExpression[]): void {
     if (errorsSymbol && ts.isCallExpression(node)) {
         let expr = node.expression;
 
@@ -58,7 +70,7 @@ function collectPushCalls(node: ts.Node, errorsSymbol: ts.Symbol | undefined, ch
             ts.isPropertyAccessExpression(expr) &&
             expr.name.text === 'push' &&
             ts.isIdentifier(expr.expression) &&
-            checker.getSymbolAtLocation(expr.expression) === errorsSymbol &&
+            symbols.get(expr.expression) === errorsSymbol &&
             node.arguments.length >= 1
         ) {
             calls.push(node);
@@ -67,7 +79,7 @@ function collectPushCalls(node: ts.Node, errorsSymbol: ts.Symbol | undefined, ch
         }
     }
 
-    node.forEachChild((child) => collectPushCalls(child, errorsSymbol, checker, calls));
+    node.forEachChild((child) => collectPushCalls(child, errorsSymbol, symbols, calls));
 }
 
 // Emit a push against the real `_errors` binding for a non-static argument: reuse error.generate
@@ -77,7 +89,7 @@ function dynamicPush(expr: string, path: PathMode): string {
     return error.generate(MESSAGE_PLACEHOLDER, path).replace(emitString(MESSAGE_PLACEHOLDER), () => expr);
 }
 
-function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program, targets: Set<string>): BrandedValidator | null {
+async function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program, targets: Set<string>): Promise<BrandedValidator | null> {
     let expr = node.expression;
 
     if (
@@ -85,7 +97,7 @@ function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program
         expr.name.text !== 'set' ||
         // The receiver must resolve to the package's own `validator` (through any alias): a
         // shadowing local that merely shares its name must not register a brand
-        !references.denotes(checker, program, expr.expression, targets)
+        !(await references.denotes(checker, program, expr.expression, targets))
     ) {
         return null;
     }
@@ -102,13 +114,13 @@ function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program
         return null;
     }
 
-    let paramType = checker.getTypeAtLocation(param.type);
+    let paramType = await checker.getTypeAtLocation(param.type);
 
     if (paramType === undefined) {
         return null;
     }
 
-    let brand = resolveBrandedType(paramType, checker).brand;
+    let { brand } = await resolveBrandedType(paramType, checker);
 
     if (!brand) {
         return null;
@@ -122,16 +134,24 @@ function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program
 
     let bodyStart = fn.body.getStart(),
         errorsParam = fn.parameters[1],
-        errorsSymbol = errorsParam ? checker.getSymbolAtLocation(errorsParam.name) : undefined,
-        paramSymbol = checker.getSymbolAtLocation(param.name);
+        identifiers: ts.Node[] = [];
+
+    collectIdentifiers(fn.body, identifiers);
+
+    let [errorsSymbol, paramSymbol, resolved] = await Promise.all([
+            errorsParam ? checker.getSymbolAtLocation(errorsParam.name) : undefined,
+            checker.getSymbolAtLocation(param.name),
+            identifiers.length > 0 ? checker.getSymbolAtLocation(identifiers) : []
+        ]),
+        symbols: Symbols = new Map(identifiers.map((identifier, i) => [identifier, resolved[i]]));
 
     let pushCalls: ts.CallExpression[] = [];
 
-    collectPushCalls(fn.body, errorsSymbol, checker, pushCalls);
+    collectPushCalls(fn.body, errorsSymbol, symbols, pushCalls);
 
     let valueSpans: [number, number][] = [];
 
-    collectParamRefs(fn.body, paramSymbol, checker, bodyStart, valueSpans);
+    collectParamRefs(fn.body, paramSymbol, symbols, bodyStart, valueSpans);
 
     // Both rewrites are AST-resolved. A value reference (bound to the value parameter, never
     // textual `value` inside a string literal or property name) becomes a sentinel inline()
@@ -143,7 +163,7 @@ function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program
     for (let i = 0, n = pushCalls.length; i < n; i++) {
         let call = pushCalls[i]!;
 
-        edits.push({ end: call.getEnd() - bodyStart, start: call.getStart() - bodyStart, text: pushMarker(call, paramSymbol, checker) });
+        edits.push({ end: call.getEnd() - bodyStart, start: call.getStart() - bodyStart, text: pushMarker(call, paramSymbol, symbols) });
     }
 
     for (let i = 0, n = valueSpans.length; i < n; i++) {
@@ -170,7 +190,7 @@ function parse(node: ts.CallExpression, checker: ts.Checker, program: ts.Program
 // Build the sentinel that replaces an `errors.push(...)` call. A static string argument carries
 // its cooked text ('S'); every other argument carries its value-substituted source expression
 // ('D') for a live push. inline() splits on ERROR_SENTINEL, so both markers wrap in it.
-function pushMarker(call: ts.CallExpression, paramSymbol: ts.Symbol | undefined, checker: ts.Checker): string {
+function pushMarker(call: ts.CallExpression, paramSymbol: ts.Symbol | undefined, symbols: Symbols): string {
     let arg = call.arguments[0]!;
 
     if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
@@ -181,7 +201,7 @@ function pushMarker(call: ts.CallExpression, paramSymbol: ts.Symbol | undefined,
         spans: [number, number][] = [],
         text = arg.getText();
 
-    collectParamRefs(arg, paramSymbol, checker, argStart, spans);
+    collectParamRefs(arg, paramSymbol, symbols, argStart, spans);
     spans.sort((a, b) => b[0] - a[0]);
 
     for (let i = 0, n = spans.length; i < n; i++) {
@@ -195,83 +215,100 @@ function pushMarker(call: ts.CallExpression, paramSymbol: ts.Symbol | undefined,
 
 // Every registration in the program, found through the checker's references to Validator.set:
 // a brand registered anywhere applies wherever it is built, however its module is reached
-function registered(checker: ts.Checker, program: ts.Program, declarations: ts.NodeHandle[]): Map<string, Registration[]> {
-    let found = registry.get(program);
-
-    if (found) {
-        return found;
-    }
-
+async function find(checker: ts.Checker, program: ts.Program, declarations: ts.NodeHandle[]): Promise<Map<string, Registration[]>> {
     let result = new Map<string, Registration[]>(),
         targets = new Set(declarations.map(references.key));
 
     for (let i = 0, n = declarations.length; i < n; i++) {
-        let declaration = declarations[i].resolve() as ts.Node | undefined,
+        let declaration = await declarations[i].resolve() as ts.Node | undefined,
             name = declaration && (declaration as { name?: ts.Node }).name,
-            type = name && checker.getTypeAtLocation(name),
-            member = type && checker.getPropertyOfType(type, 'set'),
-            memberDeclaration = member?.declarations?.[0]?.resolve() as ts.Node | undefined,
+            type = name && await checker.getTypeAtLocation(name),
+            member = type && await checker.getPropertyOfType(type, 'set'),
+            memberDeclaration = await member?.declarations?.[0]?.resolve() as ts.Node | undefined,
             memberName = memberDeclaration && (memberDeclaration as { name?: ts.Node }).name;
 
         if (!member || !memberName) {
             continue;
         }
 
-        let files = program.getSourceFileNames().filter(file => !/\.d\.[cm]?ts$/.test(file)),
-            groups = checkers.batch(checker, 'getReferencesToSymbolInFile', files.map(file => [file, member] as [string, ts.Symbol]));
+        let files = (await program.getSourceFileNames()).filter(file => !/\.d\.[cm]?ts$/.test(file)),
+            handles = (await Promise.all(files.map((file) => checker.getReferencesToSymbolInFile(file, member)))).flat(),
+            nodes = await Promise.all(handles.map((handle) => handle.resolve() as Promise<ts.Node | undefined>)),
+            calls: ts.CallExpression[] = [];
 
-        for (let j = 0, m = groups.length; j < m; j++) {
-            let handles = groups[j];
+        for (let j = 0, m = nodes.length; j < m; j++) {
+            let node = nodes[j],
+                access = node?.parent;
 
-            for (let k = 0, o = handles.length; k < o; k++) {
-                let node = handles[k].resolve() as ts.Node | undefined,
-                    access = node?.parent;
+            if (
+                !access ||
+                !ts.isPropertyAccessExpression(access) ||
+                access.name !== node ||
+                !access.parent ||
+                !ts.isCallExpression(access.parent) ||
+                access.parent.expression !== access
+            ) {
+                continue;
+            }
 
-                if (
-                    !access ||
-                    !ts.isPropertyAccessExpression(access) ||
-                    access.name !== node ||
-                    !access.parent ||
-                    !ts.isCallExpression(access.parent) ||
-                    access.parent.expression !== access
-                ) {
-                    continue;
-                }
+            calls.push(access.parent);
+        }
 
-                let call = access.parent,
-                    validator = parse(call, checker, program, targets);
+        // Every call settles before the first failure in program order is reported
+        let parsed = await Promise.allSettled(calls.map((call) => parse(call, checker, program, targets)));
 
-                if (!validator) {
-                    continue;
-                }
+        for (let j = 0, m = calls.length; j < m; j++) {
+            let call = calls[j],
+                outcome = parsed[j];
 
-                let list = result.get(validator.brand);
+            if (outcome.status === 'rejected') {
+                throw outcome.reason;
+            }
 
-                if (!list) {
-                    list = [];
-                    result.set(validator.brand, list);
-                }
+            let validator = outcome.value;
 
-                if (!list.some(entry => entry.call === call)) {
-                    list.push({ call, validator });
-                }
+            if (!validator) {
+                continue;
+            }
+
+            let list = result.get(validator.brand);
+
+            if (!list) {
+                list = [];
+                result.set(validator.brand, list);
+            }
+
+            if (!list.some(entry => entry.call === call)) {
+                list.push({ call, validator });
             }
         }
     }
 
-    registry.set(program, result);
-
     return result;
+}
+
+function registered(checker: ts.Checker, program: ts.Program, declarations: ts.NodeHandle[]): Promise<Map<string, Registration[]>> {
+    let found = registry.get(program);
+
+    if (!found) {
+        found = find(checker, program, declarations);
+        registry.set(program, found);
+        found.catch(() => {
+            registry.delete(program);
+        });
+    }
+
+    return found;
 }
 
 // A module's own registrations take precedence; any other brand resolves to the registration
 // elsewhere in the program. Two registrations of one brand elsewhere are ambiguous and fail the
 // build rather than apply whichever happened to be found last.
-const collect = (sourceFile: ts.SourceFile, checker: ts.Checker, program: ts.Program, declarations: ts.NodeHandle[]): Registrations => {
+const collect = async (sourceFile: ts.SourceFile, checker: ts.Checker, program: ts.Program, declarations: ts.NodeHandle[]): Promise<Registrations> => {
     let registrations: Registrations = { dependencies: new Set(), nodes: [], validators: new Map() },
         ambiguous: string[] = [];
 
-    for (let [brand, list] of registered(checker, program, declarations)) {
+    for (let [brand, list] of await registered(checker, program, declarations)) {
         let local = list.filter(entry => entry.call.getSourceFile().fileName === sourceFile.fileName),
             foreign = list.filter(entry => entry.call.getSourceFile().fileName !== sourceFile.fileName);
 

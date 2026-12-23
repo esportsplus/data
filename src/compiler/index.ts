@@ -1,4 +1,4 @@
-import type { ImportIntent, ReplacementIntent, TransformContext } from '@esportsplus/typescript/compiler';
+import type { ImportIntent, ReplacementIntent, TransformContext, TransformResult } from '@esportsplus/typescript/compiler';
 import { ts } from '@esportsplus/typescript';
 import { ast, references, uid } from '@esportsplus/typescript/compiler';
 import { PACKAGE_NAME } from '../constants';
@@ -10,13 +10,31 @@ import { generateValidator, type ConfigValidator, type PropertyDefault } from '.
 import type { Annotations, JsonSchema } from '../types';
 
 
+// A consumable call no pass consumed, a survivor if its receiver is the package's validator
+type Candidate = {
+    receiver: ts.Expression;
+    survivor: Survivor;
+};
+
+
+// A property of the config object and its validators, named but not yet classified
+type ConfiguredProperty = {
+    key: string;
+    validators: { base: ts.Expression; name: string }[];
+};
+
+
 type DetectedCall = {
     configArg?: ts.Expression;
     errorMessagesType?: ts.TypeNode;
     method: 'build' | 'toJsonSchema';
     node: ts.CallExpression;
+    receiver: ts.Expression;
     typeArg: ts.TypeNode;
 };
+
+
+type IsValidator = (expression: ts.Expression) => Promise<boolean>;
 
 
 type ParsedConfig = {
@@ -34,29 +52,30 @@ type Survivor = {
 };
 
 
-function extractMessages(type: ts.Type, parts: string[], messages: Map<string, string>, checker: ts.Checker): void {
+async function extractMessages(type: ts.Type, parts: string[], messages: Map<string, string>, checker: ts.Checker): Promise<void> {
     if (type.isStringLiteralType()) {
         messages.set(parts.join('.'), type.value);
         return;
     }
 
     if (type.flags & ts.TypeFlags.Object) {
-        let properties = checker.getPropertiesOfType(type);
+        let properties = await checker.getPropertiesOfType(type),
+            types: (ts.Type | undefined)[] = await Promise.all(properties.map((property) => checker.getTypeOfSymbol(property)));
 
         for (let i = 0, n = properties.length; i < n; i++) {
             let prop = properties[i],
-                propType = checker.getTypeOfSymbol(prop);
+                propType = types[i];
 
             // Custom messages are cosmetic overrides - an unresolvable member contributes no
             // message and the generated validator falls back to its default text.
             if (propType !== undefined) {
-                extractMessages(propType, [...parts, prop.name], messages, checker);
+                await extractMessages(propType, [...parts, prop.name], messages, checker);
             }
         }
     }
 }
 
-function isAsyncExpression(node: ts.Expression, checker: ts.Checker): boolean {
+async function isAsyncExpression(node: ts.Expression, checker: ts.Checker): Promise<boolean> {
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
         if (node.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword)) {
             return true;
@@ -70,26 +89,26 @@ function isAsyncExpression(node: ts.Expression, checker: ts.Checker): boolean {
     // Inline syntax is not the only source of asyncness: an identifier bound to an async
     // function (or any callable whose declared return is a Promise) must be awaited too.
     // Classify from the call signature's return type so the misdetection cannot recur.
-    let type = checker.getTypeAtLocation(node);
+    let type = await checker.getTypeAtLocation(node);
 
     if (type === undefined) {
         return false;
     }
 
-    let signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
+    let signatures = await checker.getSignaturesOfType(type, ts.SignatureKind.Call);
 
     if (signatures.length === 0) {
         return false;
     }
 
-    let returnType = checker.getReturnTypeOfSignature(signatures[0]);
+    let returnType = await checker.getReturnTypeOfSignature(signatures[0]);
 
-    return returnType !== undefined && isPromiseType(returnType, checker);
+    return returnType !== undefined && await isPromiseType(returnType);
 }
 
-function isPromiseType(type: ts.Type, checker: ts.Checker): boolean {
+async function isPromiseType(type: ts.Type): Promise<boolean> {
     if (type.isUnionType()) {
-        let constituents = type.getTypes(),
+        let constituents = await type.getTypes(),
             hasPromise = false;
 
         for (let i = 0, n = constituents.length; i < n; i++) {
@@ -99,7 +118,7 @@ function isPromiseType(type: ts.Type, checker: ts.Checker): boolean {
                 continue;
             }
 
-            if (isPromiseType(constituent, checker)) {
+            if (await isPromiseType(constituent)) {
                 hasPromise = true;
 
                 continue;
@@ -113,7 +132,7 @@ function isPromiseType(type: ts.Type, checker: ts.Checker): boolean {
         return hasPromise;
     }
 
-    let symbol = type.getSymbol();
+    let symbol = await type.getSymbol();
 
     return symbol !== undefined && symbol.name === 'Promise';
 }
@@ -123,45 +142,40 @@ function isPromiseType(type: ts.Type, checker: ts.Checker): boolean {
 // `Promise<X>` wrapper, then treat a return whose every (union) constituent is void/undefined/never
 // as an assertion. Anything else (a real value, `unknown`, an inferred inline-arrow body) is a
 // transformer. An unresolved callee (no type, no signature) degrades to an assertion.
-function isTransformer(base: ts.Expression, checker: ts.Checker): boolean {
-    let type = checker.getTypeAtLocation(base);
+async function isTransformer(base: ts.Expression, checker: ts.Checker): Promise<boolean> {
+    let type = await checker.getTypeAtLocation(base);
 
     if (type === undefined) {
         return false;
     }
 
-    let signatures = checker.getSignaturesOfType(type, ts.SignatureKind.Call);
+    let signatures = await checker.getSignaturesOfType(type, ts.SignatureKind.Call);
 
     if (signatures.length === 0) {
         return false;
     }
 
-    let returnType = checker.getReturnTypeOfSignature(signatures[0]);
+    let returnType = await checker.getReturnTypeOfSignature(signatures[0]);
 
     if (returnType === undefined) {
         return false;
     }
 
-    let constituents = returnType.isUnionType() ? returnType.getTypes() : [returnType];
+    let constituents = returnType.isUnionType() ? await returnType.getTypes() : [returnType],
+        unwrapped = await Promise.all(constituents.map((constituent) => unwrapPromise(constituent, checker)));
 
-    for (let i = 0, n = constituents.length; i < n; i++) {
-        if (!isVoidLike(unwrapPromise(constituents[i], checker))) {
-            return true;
-        }
-    }
-
-    return false;
+    return unwrapped.some((constituent) => !isVoidLike(constituent));
 }
 
 function isVoidLike(type: ts.Type): boolean {
     return (type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) !== 0;
 }
 
-function unwrapPromise(type: ts.Type, checker: ts.Checker): ts.Type {
-    let symbol = type.getSymbol();
+async function unwrapPromise(type: ts.Type, checker: ts.Checker): Promise<ts.Type> {
+    let symbol = await type.getSymbol();
 
     if (symbol !== undefined && symbol.name === 'Promise' && type.isTypeReference()) {
-        let args = checker.getTypeArguments(type);
+        let args = await checker.getTypeArguments(type);
 
         if (args.length > 0) {
             return args[0];
@@ -180,27 +194,31 @@ type HoistReference = {
     node: ts.Identifier;
 };
 
-function checkConfigScope(expr: ts.Expression, sourceFile: ts.SourceFile, checker: ts.Checker, hoisting: boolean): void {
+async function checkConfigScope(expr: ts.Expression, sourceFile: ts.SourceFile, checker: ts.Checker, hoisting: boolean): Promise<void> {
     let start = expr.getStart(sourceFile),
         end = expr.getEnd(),
         references: HoistReference[] = [];
 
     collectHoistReferences(expr, true, references);
 
+    if (references.length === 0) {
+        return;
+    }
+
+    let symbols = await checker.getSymbolAtLocation(references.map((reference) => reference.node)),
+        resolved: (ts.Node | undefined)[][] = await Promise.all(
+            symbols.map((symbol) => Promise.all((symbol?.declarations ?? []).map((declaration) => declaration.resolve())))
+        );
+
     for (let i = 0, n = references.length; i < n; i++) {
-        let reference = references[i],
-            symbol = checker.getSymbolAtLocation(reference.node);
-
-        if (symbol === undefined) {
-            continue;
-        }
-
-        let declarations = symbol.declarations;
+        let declarations = resolved[i],
+            reference = references[i];
 
         for (let j = 0, m = declarations.length; j < m; j++) {
-            let declaration = declarations[j].resolve();
+            let declaration = declarations[j];
 
-            if (declaration === undefined) {
+            // Another file's declaration is initialized before this module runs, and its offsets mean nothing here
+            if (declaration === undefined || declaration.getSourceFile().fileName !== sourceFile.fileName) {
                 continue;
             }
 
@@ -333,12 +351,13 @@ function isStableReference(expr: ts.Expression): boolean {
 // the hoisted name + AST-derived asyncness so the generator can invoke it per property.
 // A stable reference is instead used in place. Unsupported forms (a non-object config, a
 // spread, a dynamic computed key) are compile errors - never a silently dropped config.
-function parseConfig(configArg: ts.Expression, analyzed: AnalyzedType, sourceFile: ts.SourceFile, checker: ts.Checker): ParsedConfig {
+async function parseConfig(configArg: ts.Expression, analyzed: AnalyzedType, sourceFile: ts.SourceFile, checker: ts.Checker): Promise<ParsedConfig> {
     if (!ts.isObjectLiteralExpression(configArg)) {
         throw new Error(`${PACKAGE_NAME}: validator config must be an inline object literal at ${sourceFile.fileName}; a variable, spread or function argument is not supported`);
     }
 
-    let entries = configArg.properties,
+    let configured: ConfiguredProperty[] = [],
+        entries = configArg.properties,
         hasAsync = false,
         hoisted: string[] = [],
         map = new Map<string, ConfigValidator[]>(),
@@ -384,11 +403,10 @@ function parseConfig(configArg: ts.Expression, analyzed: AnalyzedType, sourceFil
             continue;
         }
 
-        let assertions: ConfigValidator[] = [],
-            expressions = ts.isArrayLiteralExpression(initializer)
+        let expressions = ts.isArrayLiteralExpression(initializer)
                 ? initializer.elements
                 : [initializer],
-            transformers: ConfigValidator[] = [];
+            validators: ConfiguredProperty['validators'] = [];
 
         for (let j = 0, m = expressions.length; j < m; j++) {
             let expression = expressions[j];
@@ -401,11 +419,11 @@ function parseConfig(configArg: ts.Expression, analyzed: AnalyzedType, sourceFil
                 name: string;
 
             if (direct || isStableReference(base)) {
-                checkConfigScope(base, sourceFile, checker, false);
+                await checkConfigScope(base, sourceFile, checker, false);
                 name = base.getText(sourceFile);
             }
             else {
-                checkConfigScope(base, sourceFile, checker, true);
+                await checkConfigScope(base, sourceFile, checker, true);
 
                 let variable = uid('v');
 
@@ -413,10 +431,26 @@ function parseConfig(configArg: ts.Expression, analyzed: AnalyzedType, sourceFil
                 name = variable;
             }
 
-            let async = isAsyncExpression(base, checker),
-                transform = isTransformer(base, checker);
+            validators.push({ base, name });
+        }
 
-            (transform ? transformers : assertions).push({ async, name, transform });
+        configured.push({ key, validators });
+    }
+
+    // Names are assigned in source order above; the classification of every validator is asked at once
+    let classified = await Promise.all(configured.map(({ validators }) => Promise.all(
+            validators.map(({ base }) => Promise.all([isAsyncExpression(base, checker), isTransformer(base, checker)]))
+        )));
+
+    for (let i = 0, n = configured.length; i < n; i++) {
+        let { key, validators } = configured[i],
+            assertions: ConfigValidator[] = [],
+            transformers: ConfigValidator[] = [];
+
+        for (let j = 0, m = validators.length; j < m; j++) {
+            let [async, transform] = classified[i][j];
+
+            (transform ? transformers : assertions).push({ async, name: validators[j].name, transform });
 
             if (async) {
                 hasAsync = true;
@@ -476,25 +510,25 @@ function foldAnnotations(annotations: Map<string, Annotations>, constraints: Map
     return folded;
 }
 
-function transform(call: DetectedCall, ctx: TransformContext, validators: Map<string, BrandedValidator>): { code: string; hoisted: string[]; schema: string } {
-    let analyzed = analyzeType(call.typeArg, ctx.checker),
+async function transform(call: DetectedCall, ctx: TransformContext, validators: Map<string, BrandedValidator>): Promise<{ code: string; hoisted: string[]; schema: string }> {
+    let analyzed = await analyzeType(call.typeArg, ctx.checker),
         messages = new Map<string, string>(),
-        root = analyzeRootType(call.typeArg, ctx.checker);
+        root = await analyzeRootType(call.typeArg, ctx.checker);
 
     if (call.errorMessagesType) {
-        let messagesType = ctx.checker.getTypeAtLocation(call.errorMessagesType);
+        let messagesType = await ctx.checker.getTypeAtLocation(call.errorMessagesType);
 
         if (messagesType !== undefined) {
-            extractMessages(messagesType, [], messages, ctx.checker);
+            await extractMessages(messagesType, [], messages, ctx.checker);
         }
     }
 
     let config = call.configArg
-            ? parseConfig(call.configArg, analyzed, ctx.sourceFile, ctx.checker)
+            ? await parseConfig(call.configArg, analyzed, ctx.sourceFile, ctx.checker)
             : undefined,
         defaults = new Map<string, PropertyDefault>(),
         extracted = call.configArg
-            ? extractConfig(call.configArg, root, ctx.sourceFile, ctx.checker)
+            ? await extractConfig(call.configArg, root, ctx.sourceFile, ctx.checker)
             : { annotations: new Map<string, Annotations>(), constraints: new Map<string, JsonSchema>() },
         folded = foldAnnotations(extracted.annotations, extracted.constraints),
         hoisted: string[] = config?.hoisted ? [...config.hoisted] : [];
@@ -525,22 +559,16 @@ function transform(call: DetectedCall, ctx: TransformContext, validators: Map<st
     };
 }
 
-function visit(calls: Map<ts.CallExpression, DetectedCall>, node: ts.Node, isValidator: (expression: ts.Expression) => boolean): void {
+// Every <receiver>.<build|toJsonSchema><T>() call, in source order
+function collectCalls(node: ts.Node, found: DetectedCall[]): void {
     if (ts.isCallExpression(node) && node.typeArguments && node.typeArguments.length > 0) {
-        let expr = node.expression,
-            matched = false,
-            method: 'build' | 'toJsonSchema' = 'build';
+        let expr = node.expression;
 
-        // <validator>.<m><T>() through any binding: import, alias, barrel, namespace
-        if (ts.isPropertyAccessExpression(expr) && (expr.name.text === 'build' || expr.name.text === 'toJsonSchema') && isValidator(expr.expression)) {
-            matched = true;
-            method = expr.name.text;
-        }
-
-        if (matched) {
+        if (ts.isPropertyAccessExpression(expr) && (expr.name.text === 'build' || expr.name.text === 'toJsonSchema')) {
             let detected: DetectedCall = {
-                    method,
+                    method: expr.name.text,
                     node,
+                    receiver: expr.expression,
                     typeArg: node.typeArguments[0]
                 };
 
@@ -552,37 +580,58 @@ function visit(calls: Map<ts.CallExpression, DetectedCall>, node: ts.Node, isVal
                 detected.configArg = node.arguments[0];
             }
 
-            calls.set(node, detected);
+            found.push(detected);
         }
     }
 
-    node.forEachChild(n => visit(calls, n, isValidator));
+    node.forEachChild(n => collectCalls(n, found));
+}
+
+// <validator>.<m><T>() through any binding: import, alias, barrel, namespace
+async function detect(sourceFile: ts.SourceFile, isValidator: IsValidator): Promise<Map<ts.CallExpression, DetectedCall>> {
+    let calls = new Map<ts.CallExpression, DetectedCall>(),
+        found: DetectedCall[] = [];
+
+    collectCalls(sourceFile, found);
+
+    let matched = await Promise.all(found.map(({ receiver }) => isValidator(receiver)));
+
+    for (let i = 0, n = found.length; i < n; i++) {
+        if (matched[i]) {
+            calls.set(found[i].node, found[i]);
+        }
+    }
+
+    return calls;
 }
 
 // Self-assertion scanner: a "survivor" is a consumable call site - validator.<build|set|toJsonSchema>()
 // reached through the package's own binding (plain, aliased, or namespace form) - that the transform
 // did NOT consume (e.g. a build/toJsonSchema call missing its type argument, or an unregistered set).
-// The base-binding check mirrors visit()/validators.collect() exactly, so anything those intentionally
+// The base-binding check mirrors detect()/validators.collect() exactly, so anything those intentionally
 // leave (namespace-only access, non-package look-alikes) is never flagged; only genuinely-missed sites
 // that would otherwise ship dead config and throw from the runtime stub at call time.
-function collectSurvivors(node: ts.Node, sourceFile: ts.SourceFile, isValidator: (expression: ts.Expression) => boolean, consumed: Set<ts.Node>, survivors: Survivor[]): void {
+function collectSurvivors(node: ts.Node, sourceFile: ts.SourceFile, consumed: Set<ts.Node>, candidates: Candidate[]): void {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         let expr = node.expression,
             method = expr.name.text;
 
-        if ((method === 'build' || method === 'set' || method === 'toJsonSchema') && isValidator(expr.expression) && !consumed.has(node)) {
+        if ((method === 'build' || method === 'set' || method === 'toJsonSchema') && !consumed.has(node)) {
             let position = sourceFile.getLineAndCharacterOfPosition(node.getStart());
 
-            survivors.push({
-                column: position.character + 1,
-                line: position.line + 1,
-                method,
-                node
+            candidates.push({
+                receiver: expr.expression,
+                survivor: {
+                    column: position.character + 1,
+                    line: position.line + 1,
+                    method,
+                    node
+                }
             });
         }
     }
 
-    node.forEachChild(child => collectSurvivors(child, sourceFile, isValidator, consumed, survivors));
+    node.forEachChild(child => collectSurvivors(child, sourceFile, consumed, candidates));
 }
 
 // A use of `validator` the compiler lowers: the receiver of a build/set/toJsonSchema call, or a
@@ -639,38 +688,43 @@ function siteOf(identifier: ts.Node): ts.Node {
 }
 
 
-const findUntransformed = (sourceFile: ts.SourceFile, isValidator: (expression: ts.Expression) => boolean, consumed: Set<ts.Node>): Survivor[] => {
-    let survivors: Survivor[] = [];
+const findUntransformed = async (sourceFile: ts.SourceFile, isValidator: IsValidator, consumed: Set<ts.Node>): Promise<Survivor[]> => {
+    let candidates: Candidate[] = [];
 
-    collectSurvivors(sourceFile, sourceFile, isValidator, consumed, survivors);
+    collectSurvivors(sourceFile, sourceFile, consumed, candidates);
 
-    return survivors;
+    let matched = await Promise.all(candidates.map(({ receiver }) => isValidator(receiver)));
+
+    return candidates.filter((_, i) => matched[i]).map(({ survivor }) => survivor);
 };
 
 
 // No text patterns: a module can reach `validator` under any name (a barrel's rename, a default
 // re-export, a namespace), so every module is resolved against the program
 export default {
-    transform: (ctx: TransformContext) => {
+    transform: async (ctx: TransformContext): Promise<TransformResult> => {
         let { checker, program, sourceFile } = ctx,
-            declarations = references.exported(checker, program, PACKAGE_NAME, 'validator'),
+            declarations = await references.exported(checker, program, PACKAGE_NAME, 'validator'),
             targets = new Set(declarations.map(references.key));
 
         if (targets.size === 0) {
             return {};
         }
 
-        let dependencies = new Set<string>(),
+        let origins = [...await references.origins(checker, program, sourceFile)],
+            held = await Promise.all(origins.map(([, origin]) => references.holds(checker, program, origin, targets))),
+            dependencies = new Set<string>(),
             escapes: ts.Node[] = [],
             self = sourceFile.fileName.toLowerCase(),
             used = false;
 
-        for (let [identifier, origin] of references.origins(checker, program, sourceFile)) {
-            if (!references.holds(checker, program, origin, targets)) {
+        for (let i = 0, n = origins.length; i < n; i++) {
+            if (!held[i]) {
                 continue;
             }
 
-            let site = siteOf(identifier);
+            let [identifier, origin] = origins[i],
+                site = siteOf(identifier);
 
             used = true;
 
@@ -702,14 +756,12 @@ export default {
             );
         }
 
-        let detected = new Map<ts.CallExpression, DetectedCall>(),
-            isValidator = (expression: ts.Expression) => references.denotes(checker, program, expression, targets),
-            registrations = validators.collect(sourceFile, checker, program, declarations);
-
-        visit(detected, sourceFile, isValidator);
+        let isValidator: IsValidator = (expression) => references.denotes(checker, program, expression, targets),
+            registrations = await validators.collect(sourceFile, checker, program, declarations),
+            detected = await detect(sourceFile, isValidator);
 
         // Self-assertion: every consumable call site reached through the package binding must have been
-        // consumed above. A survivor means visit()/collect() silently missed it - fail the BUILD naming
+        // consumed above. A survivor means detect()/collect() silently missed it - fail the BUILD naming
         // file:line:col instead of shipping a call the runtime stub throws on (C9-class hardening).
         let consumed = new Set<ts.Node>(detected.keys());
 
@@ -717,7 +769,7 @@ export default {
             consumed.add(registrations.nodes[i].expression);
         }
 
-        let survivors = findUntransformed(sourceFile, isValidator, consumed);
+        let survivors = await findUntransformed(sourceFile, isValidator, consumed);
 
         if (survivors.length > 0) {
             let survivor = survivors[0];
@@ -744,11 +796,15 @@ export default {
             remove: string[] = [],
             replacements: ReplacementIntent[] = [];
 
+        // Every type is analyzed at once, for the calls below to read in source order: each names what it
+        // emits as it goes, and a type that failed fails again under the first call that needs it
+        await Promise.allSettled([...detected.values()].map((call) => analyzeRootType(call.typeArg, checker)));
+
         for (let [, call] of detected) {
             if (call.method === 'toJsonSchema') {
-                let root = analyzeRootType(call.typeArg, ctx.checker),
+                let root = await analyzeRootType(call.typeArg, ctx.checker),
                     extracted = call.configArg
-                        ? extractConfig(call.configArg, root, ctx.sourceFile, ctx.checker)
+                        ? await extractConfig(call.configArg, root, ctx.sourceFile, ctx.checker)
                         : undefined,
                     folded = extracted
                         ? foldAnnotations(extracted.annotations, extracted.constraints)
@@ -770,7 +826,7 @@ export default {
                 });
             }
             else {
-                let callType = ctx.checker.getTypeAtLocation(call.typeArg);
+                let callType = await ctx.checker.getTypeAtLocation(call.typeArg);
 
                 // The build cache is keyed on the resolved type's identity, so an unresolvable
                 // type argument would collapse distinct builds onto one key.
@@ -781,15 +837,15 @@ export default {
                 let configText = call.configArg ? call.configArg.getText(ctx.sourceFile) : '',
                     // Key on the resolved type's identity, not its printed name: two same-named
                     // aliases in different scopes are distinct types and must not collapse.
-                    typeIdentity = typeof callType.id === 'number' ? `#${callType.id}` : ctx.checker.typeToString(callType),
+                    typeIdentity = typeof callType.id === 'number' ? `#${callType.id}` : await ctx.checker.typeToString(callType),
                     buildKey = JSON.stringify([typeIdentity, configText]),
                     buildName = builds.get(buildKey);
 
                 if (buildName === undefined) {
-                    let generated: ReturnType<typeof transform>;
+                    let generated: Awaited<ReturnType<typeof transform>>;
 
                     try {
-                        generated = transform(call, ctx, brands);
+                        generated = await transform(call, ctx, brands);
                     }
                     catch (e) {
                         let position = ctx.sourceFile.getLineAndCharacterOfPosition(call.node.getStart());
@@ -848,4 +904,3 @@ export default {
     }
 };
 export { findUntransformed };
-export type { Survivor };

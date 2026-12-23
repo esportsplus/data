@@ -8,8 +8,8 @@ const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
 
 describe('toJsonSchema transform wiring', () => {
     describe('E15 hoisted-const shape', () => {
-        it('emits one hoisted const whose initializer parses to the expected schema', () => {
-            let code = transformCode(
+        it('emits one hoisted const whose initializer parses to the expected schema', async () => {
+            let code = await transformCode(
                 "import { email, max, min } from '@esportsplus/data/validators';\n" +
                 'type User = { email: string; name: string };\n' +
                 'validator.toJsonSchema<User>({ email: email(), name: [min(3), max(20)] });\n'
@@ -28,8 +28,8 @@ describe('toJsonSchema transform wiring', () => {
             });
         });
 
-        it('replaces the call site with the hoisted identifier', () => {
-            let code = transformCode(
+        it('replaces the call site with the hoisted identifier', async () => {
+            let code = await transformCode(
                 'type User = { name: string };\n' +
                 'validator.toJsonSchema<User>();\n'
             );
@@ -42,8 +42,8 @@ describe('toJsonSchema transform wiring', () => {
     });
 
     describe('per-file dedup', () => {
-        it('two identical calls share one const and one identifier', () => {
-            let code = transformCode(
+        it('two identical calls share one const and one identifier', async () => {
+            let code = await transformCode(
                 'type User = { name: string };\n' +
                 'validator.toJsonSchema<User>();\n' +
                 'validator.toJsonSchema<User>();\n'
@@ -55,8 +55,8 @@ describe('toJsonSchema transform wiring', () => {
             expect(code.split(name).length - 1).toBe(3);
         });
 
-        it('two different types produce two consts', () => {
-            let code = transformCode(
+        it('two different types produce two consts', async () => {
+            let code = await transformCode(
                 'type A = { a: string };\n' +
                 'type B = { b: number };\n' +
                 'validator.toJsonSchema<A>();\n' +
@@ -68,8 +68,8 @@ describe('toJsonSchema transform wiring', () => {
     });
 
     describe('optional and nullable mapping', () => {
-        it('drops optional from required and unions null into the type', () => {
-            let code = transformCode(
+        it('drops optional from required and unions null into the type', async () => {
+            let code = await transformCode(
                 'type Data = { age?: number; nickname: string | null };\n' +
                 'validator.toJsonSchema<Data>();\n'
             );
@@ -84,8 +84,8 @@ describe('toJsonSchema transform wiring', () => {
     });
 
     describe('namespace form', () => {
-        it('transforms data.validator.toJsonSchema<T>()', () => {
-            let code = transformCode(
+        it('transforms data.validator.toJsonSchema<T>()', async () => {
+            let code = await transformCode(
                 "import * as data from '@esportsplus/data';\n" +
                 'type User = { name: string };\n' +
                 'data.validator.toJsonSchema<User>();\n'
@@ -98,8 +98,8 @@ describe('toJsonSchema transform wiring', () => {
     });
 
     describe('mixed build and toJsonSchema file', () => {
-        it('transforms both, leaving a build function and a hoisted schema', () => {
-            let code = transformCode(
+        it('transforms both, leaving a build function and a hoisted schema', async () => {
+            let code = await transformCode(
                 'type User = { name: string };\n' +
                 'validator.build<User>();\n' +
                 'validator.toJsonSchema<User>();\n'
@@ -113,8 +113,8 @@ describe('toJsonSchema transform wiring', () => {
     });
 
     describe('non-static config argument', () => {
-        it('hoists the structural schema but emits no constraint keywords', () => {
-            let code = transformCode(
+        it('hoists the structural schema but emits no constraint keywords', async () => {
+            let code = await transformCode(
                 "import { min } from '@esportsplus/data/validators';\n" +
                 'type User = { name: string };\n' +
                 'const cfg = { name: [min(3)] };\n' +

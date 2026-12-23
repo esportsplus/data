@@ -3,8 +3,8 @@ import { createValidator, transformCode } from '../utils';
 
 
 describe('Edge Cases', () => {
-    describe('empty object', () => {
-        let validate = createValidator(`
+    describe('empty object', async () => {
+        let validate = await createValidator(`
             type Empty = {};
             validator.build<Empty>();
         `);
@@ -23,8 +23,8 @@ describe('Edge Cases', () => {
         });
     });
 
-    describe('reserved keywords as property names', () => {
-        let validate = createValidator(`
+    describe('reserved keywords as property names', async () => {
+        let validate = await createValidator(`
             type Data = {
                 class: string;
                 for: number;
@@ -49,8 +49,8 @@ describe('Edge Cases', () => {
         });
     });
 
-    describe('special characters in property names', () => {
-        let validate = createValidator(`
+    describe('special characters in property names', async () => {
+        let validate = await createValidator(`
             type Data = {
                 'kebab-case': string;
                 'with spaces': number;
@@ -70,8 +70,8 @@ describe('Edge Cases', () => {
         });
     });
 
-    describe('property extraction security', () => {
-        let validate = createValidator(`
+    describe('property extraction security', async () => {
+        let validate = await createValidator(`
             type User = { name: string };
             validator.build<User>();
         `);
@@ -93,8 +93,8 @@ describe('Edge Cases', () => {
         });
     });
 
-    describe('input types', () => {
-        let validate = createValidator(`
+    describe('input types', async () => {
+        let validate = await createValidator(`
             type Data = { value: string };
             validator.build<Data>();
         `);
@@ -125,8 +125,8 @@ describe('Edge Cases', () => {
         });
     });
 
-    describe('never type', () => {
-        let validate = createValidator(`
+    describe('never type', async () => {
+        let validate = await createValidator(`
             type Data = {
                 name: string;
                 _internal: never;
@@ -150,8 +150,8 @@ describe('Edge Cases', () => {
 
 
 describe('Error Messages', () => {
-    describe('path tracking', () => {
-        let validate = createValidator(`
+    describe('path tracking', async () => {
+        let validate = await createValidator(`
             type Inner = { value: number };
             type Outer = {
                 first: {
@@ -175,8 +175,8 @@ describe('Error Messages', () => {
         });
     });
 
-    describe('array index paths', () => {
-        let validate = createValidator(`
+    describe('array index paths', async () => {
+        let validate = await createValidator(`
             type Data = { items: string[] };
             validator.build<Data>();
         `);
@@ -189,8 +189,8 @@ describe('Error Messages', () => {
         });
     });
 
-    describe('error structure', () => {
-        let validate = createValidator(`
+    describe('error structure', async () => {
+        let validate = await createValidator(`
             type Data = { value: string };
             validator.build<Data>();
         `);
@@ -216,8 +216,8 @@ describe('Error Messages', () => {
 
 
 describe('Type Coercion', () => {
-    describe('number coercion', () => {
-        let validate = createValidator(`
+    describe('number coercion', async () => {
+        let validate = await createValidator(`
             type Data = { value: number };
             validator.build<Data>();
         `);
@@ -252,8 +252,8 @@ describe('Type Coercion', () => {
         });
     });
 
-    describe('boolean coercion edge cases', () => {
-        let validate = createValidator(`
+    describe('boolean coercion edge cases', async () => {
+        let validate = await createValidator(`
             type Data = { active: boolean };
             validator.build<Data>();
         `);
@@ -282,21 +282,21 @@ describe('Type Coercion', () => {
 
 
 describe('Transformer Detection', () => {
-    it('detects validator.build calls', () => {
-        let code = transformCode(`type User = { name: string };\nvalidator.build<User>();`);
+    it('detects validator.build calls', async () => {
+        let code = await transformCode(`type User = { name: string };\nvalidator.build<User>();`);
 
         expect(code).toContain('toJsonSchema:');
         expect(code).not.toContain('validator.build');
     });
 
-    it('leaves unrelated code untouched', () => {
-        expect(transformCode(`const x = 1 + 2;`)).toContain('const x = 1 + 2;');
+    it('leaves unrelated code untouched', async () => {
+        expect(await transformCode(`const x = 1 + 2;`)).toContain('const x = 1 + 2;');
     });
 });
 
 
 describe('Generated Code Quality', () => {
-    it('generates valid JavaScript', () => {
+    it('generates valid JavaScript', async () => {
         let code = `
             type User = {
                 age: number;
@@ -304,7 +304,7 @@ describe('Generated Code Quality', () => {
             };
             validator.build<User>();
         `;
-        let transformed = transformCode(code);
+        let transformed = await transformCode(code);
 
         // Should contain function arrow
         expect(transformed).toContain('=>');
@@ -316,12 +316,12 @@ describe('Generated Code Quality', () => {
         expect(transformed).toContain('ok:');
     });
 
-    it('includes type checks', () => {
+    it('includes type checks', async () => {
         let code = `
             type Data = { value: string };
             validator.build<Data>();
         `;
-        let transformed = transformCode(code);
+        let transformed = await transformCode(code);
 
         // Should check for string type
         expect(transformed).toContain("typeof");
@@ -331,8 +331,8 @@ describe('Generated Code Quality', () => {
 
 
 describe('Performance Patterns', () => {
-    describe('lazy error allocation', () => {
-        let validate = createValidator(`
+    describe('lazy error allocation', async () => {
+        let validate = await createValidator(`
             type Data = { value: string };
             validator.build<Data>();
         `);
@@ -345,8 +345,8 @@ describe('Performance Patterns', () => {
         });
     });
 
-    describe('early return on array errors', () => {
-        let validate = createValidator(`
+    describe('early return on array errors', async () => {
+        let validate = await createValidator(`
             type Data = { items: string[] };
             validator.build<Data>();
         `);
@@ -362,8 +362,8 @@ describe('Performance Patterns', () => {
 
 
 describe('Null vs Undefined Handling', () => {
-    describe('required field', () => {
-        let validate = createValidator(`
+    describe('required field', async () => {
+        let validate = await createValidator(`
             type Data = { value: string };
             validator.build<Data>();
         `);
@@ -381,8 +381,8 @@ describe('Null vs Undefined Handling', () => {
         });
     });
 
-    describe('optional field', () => {
-        let validate = createValidator(`
+    describe('optional field', async () => {
+        let validate = await createValidator(`
             type Data = { value?: string };
             validator.build<Data>();
         `);
@@ -406,8 +406,8 @@ describe('Null vs Undefined Handling', () => {
         });
     });
 
-    describe('nullable field', () => {
-        let validate = createValidator(`
+    describe('nullable field', async () => {
+        let validate = await createValidator(`
             type Data = { value: string | null };
             validator.build<Data>();
         `);
@@ -426,8 +426,8 @@ describe('Null vs Undefined Handling', () => {
         });
     });
 
-    describe('optional nullable field', () => {
-        let validate = createValidator(`
+    describe('optional nullable field', async () => {
+        let validate = await createValidator(`
             type Data = { value?: string | null };
             validator.build<Data>();
         `);
@@ -455,11 +455,11 @@ describe('Null vs Undefined Handling', () => {
 
 
 describe('Custom Validator Guard Suppression', () => {
-    it('custom callback is NOT invoked when field validation fails', () => {
+    it('custom callback is NOT invoked when field validation fails', async () => {
         // The generated code wraps custom validator in `if (!_errors) { ... }`
         // When field validation pushes errors, _errors becomes truthy and the
         // custom callback is skipped.
-        let validate = createValidator(`
+        let validate = await createValidator(`
             type WithAge = { age: number; name: string };
             validator.build<WithAge>({
                 age: (value, errors) => {

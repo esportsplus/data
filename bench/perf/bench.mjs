@@ -270,7 +270,7 @@ section('queries', () => {
 // --- Streams ----------------------------------------------------------------------------------------
 
 function streamed(first, advance, key, precision) {
-    let changed = 0, changedBytes = 0, frames = [first], full = 0, r = rng(7), bytes = 0,
+    let changedBytes = 0, frames = [first], full = 0, r = rng(7), bytes = 0,
         delta = make(baseline), snapshot = make(baseline), time = { applyChanged: 0, decode: 0, decodeFull: 0, encode: 0, encodeChanged: 0, encodeFull: 0 },
         clock = (name, fn) => {
             let start = performance.now(), out = fn();
@@ -288,7 +288,7 @@ function streamed(first, advance, key, precision) {
     for (let pass = 0; pass < 2; pass++) {
         let previous = first, rx = current.stream.decoder(), tx = current.stream.encoder({ key, precision }), world = new Map();
 
-        bytes = changed = changedBytes = full = 0;
+        bytes = changedBytes = full = 0;
 
         for (let name of Object.keys(time)) {
             time[name] = 0;

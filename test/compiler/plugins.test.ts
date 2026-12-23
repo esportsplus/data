@@ -7,6 +7,7 @@ describe('Plugin Smoke Tests', () => {
             let mod = await import('../../src/compiler/plugins/tsc');
 
             expect(mod.default).toBeDefined();
+            expect(Object.keys(mod)).toEqual(['default']);
         });
 
         it('returns a function', async () => {
@@ -29,6 +30,7 @@ describe('Plugin Smoke Tests', () => {
             let mod = await import('../../src/compiler/plugins/vite');
 
             expect(mod.default).toBeDefined();
+            expect(Object.keys(mod)).toEqual(['default']);
         });
 
         it('returns a function', async () => {

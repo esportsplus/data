@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createValidator, transformCode } from '../utils';
+import { createValidator, evaluate, transformCode } from '../utils';
 
 
-type Result = { data: any; errors?: Array<{ message: string; path: string }>; ok: boolean };
+type Result = { data: unknown; errors?: Array<{ message: string; path: string }>; ok: boolean };
 
 
 const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
@@ -10,29 +10,28 @@ const DRAFT = 'https://json-schema.org/draft/2020-12/schema';
 
 // Fixture types avoid DOM globals (Node/Document/Range): a scratch file is a script, so those
 // names collide with the global type instead of shadowing it.
-function build(source: string): (input: unknown) => Result {
-    return createValidator(source) as (input: unknown) => Result;
+async function build(source: string): Promise<(input: unknown) => Result> {
+    return await createValidator(source) as (input: unknown) => Result;
 }
 
 // Executes the FULL emitted module (not just createValidator's prelude slice) and injects the
 // runtime factories the hoisted config consts call, so config/default/async cases can drive a
 // recursive validator whose brand body or config invocation references injected symbols.
-function buildModule(source: string, injected: Record<string, unknown> = {}): (input: unknown) => Result | Promise<Result> {
-    let code = transformCode(source),
+async function buildModule(source: string, injected: Record<string, unknown> = {}): Promise<(input: unknown) => Result | Promise<Result>> {
+    let code = await transformCode(source),
         match = code.match(/const\s+(\w+)\s*=\s*\{\s*toJsonSchema:/);
 
     if (match === null) {
         throw new Error('recursive-types: no build POJO emitted for source');
     }
 
-    let body = code.replace(/^\s*import\b.*$/gm, '').replace(/^\s*type\b.*$/gm, ''),
-        keys = Object.keys(injected);
+    let body = code.replace(/^\s*import\b.*$/gm, '').replace(/^\s*type\b.*$/gm, '');
 
-    return new Function(...keys, `${body}\nreturn ${match[1]}.validate;`)(...keys.map((key) => injected[key]));
+    return evaluate(`${body}\nreturn ${match[1]}.validate;`, injected) as (input: unknown) => Result | Promise<Result>;
 }
 
-function schemaOf(source: string): Record<string, unknown> {
-    let line = transformCode(source)
+async function schemaOf(source: string): Promise<Record<string, unknown>> {
+    let line = (await transformCode(source))
         .split('\n')
         .find((l) => /const schema_\w+ =/.test(l));
 
@@ -45,8 +44,8 @@ function schemaOf(source: string): Record<string, unknown> {
 
 
 describe('recursive types recurse through named functions', () => {
-    describe('self-recursion via the root # back-edge', () => {
-        let validate = build(`
+    describe('self-recursion via the root # back-edge', async () => {
+        let validate = await build(`
             type Rec = { value: number; next?: Rec };
             validator.build<Rec>();
         `);
@@ -76,8 +75,8 @@ describe('recursive types recurse through named functions', () => {
     });
 
     describe('mutual recursion', () => {
-        it('round-trips both directions through the root # path', () => {
-            let validate = build(`
+        it('round-trips both directions through the root # path', async () => {
+            let validate = await build(`
                 type A = { tag: string; b?: B };
                 type B = { id: number; a?: A };
                 validator.build<A>();
@@ -89,8 +88,8 @@ describe('recursive types recurse through named functions', () => {
             expect(result.data).toEqual(input);
         });
 
-        it('round-trips through the $defs path when a non-root type recurses', () => {
-            let validate = build(`
+        it('round-trips through the $defs path when a non-root type recurses', async () => {
+            let validate = await build(`
                 type A = { tag: string; b?: B };
                 type B = { id: number; a?: A };
                 type Root = { a: A };
@@ -103,8 +102,8 @@ describe('recursive types recurse through named functions', () => {
             expect(result.data).toEqual(input);
         });
 
-        it('reports an invalid leaf beneath the $defs path', () => {
-            let validate = build(`
+        it('reports an invalid leaf beneath the $defs path', async () => {
+            let validate = await build(`
                 type A = { tag: string; b?: B };
                 type B = { id: number; a?: A };
                 type Root = { a: A };
@@ -118,12 +117,12 @@ describe('recursive types recurse through named functions', () => {
     });
 
     describe('cyclic INPUT termination', () => {
-        it('stops with a named depth error instead of hanging', () => {
-            let validate = build(`
+        it('stops with a named depth error instead of hanging', async () => {
+            let validate = await build(`
                 type Rec = { value: number; next?: Rec };
                 validator.build<Rec>();
             `),
-                cyclic: any = { value: 1 };
+                cyclic: { next?: unknown; value: number } = { value: 1 };
 
             cyclic.next = cyclic;
 
@@ -135,8 +134,8 @@ describe('recursive types recurse through named functions', () => {
     });
 
     describe('deep error-path fidelity', () => {
-        it('renders a depth-2 leaf error as next.next.value, not ["next.next"].value', () => {
-            let validate = build(`
+        it('renders a depth-2 leaf error as next.next.value, not ["next.next"].value', async () => {
+            let validate = await build(`
                     type Rec = { value: number; next?: Rec };
                     validator.build<Rec>();
                 `),
@@ -154,8 +153,8 @@ describe('recursive types recurse through named functions', () => {
             }
         };
 
-        it('reports a depth-1 config violation at next.value', () => {
-            let validate = buildModule(
+        it('reports a depth-1 config violation at next.value', async () => {
+            let validate = await buildModule(
                     `type Rec = { value: number; next?: Rec };
                      validator.build<Rec>({ value: sentinel });`,
                     { sentinel }
@@ -166,8 +165,8 @@ describe('recursive types recurse through named functions', () => {
             expect(result.errors).toContainEqual({ message: 'sentinel', path: 'next.value' });
         });
 
-        it('reports a depth-0 config violation at value', () => {
-            let validate = buildModule(
+        it('reports a depth-0 config violation at value', async () => {
+            let validate = await buildModule(
                     `type Rec = { value: number; next?: Rec };
                      validator.build<Rec>({ value: sentinel });`,
                     { sentinel }
@@ -180,8 +179,8 @@ describe('recursive types recurse through named functions', () => {
     });
 
     describe('defaults fill at every depth', () => {
-        it('fills the default on both data and data.next', () => {
-            let validate = buildModule(`
+        it('fills the default on both data and data.next', async () => {
+            let validate = await buildModule(`
                     type Rec = { value: number; tag?: string; next?: Rec };
                     validator.build<Rec>({ tag: ((_v, _e) => {}).default('X') });
                 `),
@@ -202,15 +201,15 @@ describe('recursive types recurse through named functions', () => {
             validator.build<Rec>();
         `;
 
-        it('emits an async recursion decl and an awaited recurse call', () => {
-            let code = transformCode(source);
+        it('emits an async recursion decl and an awaited recurse call', async () => {
+            let code = await transformCode(source);
 
             expect(code).toMatch(/async function recurse_/);
             expect(code).toMatch(/await recurse_/);
         });
 
         it('builds a runnable async validator that resolves ok for valid input', async () => {
-            let validate = buildModule(source),
+            let validate = await buildModule(source),
                 result = await validate({ handle: 'x' });
 
             expect(result.ok).toBe(true);
@@ -219,8 +218,8 @@ describe('recursive types recurse through named functions', () => {
     });
 
     describe('pay-for-what-you-use', () => {
-        it('emits no recursion machinery for a non-recursive type', () => {
-            let code = transformCode(`
+        it('emits no recursion machinery for a non-recursive type', async () => {
+            let code = await transformCode(`
                 type Plain = { name: string; value: number };
                 validator.build<Plain>();
             `);
@@ -231,8 +230,8 @@ describe('recursive types recurse through named functions', () => {
     });
 
     describe('JSON Schema is untouched by the validator change', () => {
-        it('a root self-recursive type still emits $ref "#"', () => {
-            expect(schemaOf(`
+        it('a root self-recursive type still emits $ref "#"', async () => {
+            expect(await schemaOf(`
                 type Rec = { value: number; next?: Rec };
                 validator.build<Rec>();
             `)).toEqual({
@@ -244,8 +243,8 @@ describe('recursive types recurse through named functions', () => {
             });
         });
 
-        it('a non-root recursive type still emits a $defs anchor', () => {
-            let schema = schemaOf(`
+        it('a non-root recursive type still emits a $defs anchor', async () => {
+            let schema = await schemaOf(`
                 type A = { tag: string; b?: B };
                 type B = { id: number; a?: A };
                 type Root = { a: A };

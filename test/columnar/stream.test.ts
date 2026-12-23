@@ -28,18 +28,25 @@ describe('stream', () => {
                 messy = seed % 3 === 0,
                 next = 1,
                 send = pipe<Entity>({ key: 'id' }),
-                spawn = (): Entity => ({
-                    alive: r() < 0.9,
-                    at: new Date(1.7e12 + Math.floor(r() * 1e6)),
-                    hp: Math.floor(r() * 100),
-                    id: next++,
-                    name: 'player_' + next,
-                    pos: { x: r() * 4000, y: Math.fround(r() * 4000) },
-                    price: Math.round(r() * 1e5) / 100,
-                    state: ['idle', 'run', 'shoot'][Math.floor(r() * 3)],
-                    target: r() < 0.5 ? null : Math.floor(r() * 50),
-                    ...(messy && r() < 0.3 ? { extra: value(r, 2) } : {}),
-                }),
+                spawn = (): Entity => {
+                    let entity: Entity = {
+                        alive: r() < 0.9,
+                        at: new Date(1.7e12 + Math.floor(r() * 1e6)),
+                        hp: Math.floor(r() * 100),
+                        id: next++,
+                        name: 'player_' + next,
+                        pos: { x: r() * 4000, y: Math.fround(r() * 4000) },
+                        price: Math.round(r() * 1e5) / 100,
+                        state: ['idle', 'run', 'shoot'][Math.floor(r() * 3)],
+                        target: r() < 0.5 ? null : Math.floor(r() * 50),
+                    };
+
+                    if (messy && r() < 0.3) {
+                        entity.extra = value(r, 2);
+                    }
+
+                    return entity;
+                },
                 world = Array.from({ length: Math.floor(r() * 80) }, spawn);
 
             for (let tick = 0; tick < 40; tick++) {

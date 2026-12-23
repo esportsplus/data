@@ -41,9 +41,11 @@ function buildRegistryBlob(): { blob: Uint8Array; hashA: number; hashB: number }
 
 describe('deserializeRegistry wire-hash verification', () => {
     it('leaves the receiving registry unchanged when the blob is corrupted', () => {
-        let c = codec(),
-            hashA = c.defineSchema([{ name: 'a', type: 'string' }, { name: 'b', type: 'uint8' }]),
-            corrupted = c.serializeRegistry().slice();
+        let c = codec();
+
+        c.defineSchema([{ name: 'a', type: 'string' }, { name: 'b', type: 'uint8' }]);
+
+        let corrupted = c.serializeRegistry().slice();
 
         corrupted[2] = corrupted[2]! ^ 0xFF;
 
@@ -58,9 +60,6 @@ describe('deserializeRegistry wire-hash verification', () => {
         let reserialized = c2.serializeRegistry();
 
         expect(reserialized[0]! | (reserialized[1]! << 8)).toBe(0);
-
-        // The schema the producer held never reached the receiver.
-        void hashA;
     });
 
     it('deduplicates: deserializing the same valid blob twice registers each schema once', () => {

@@ -576,4 +576,4 @@ function readPatches(from: Reader, out: Float64Array, start: number, count: numb
 }
 
 
-export { decodeNumbers, encodeNumbers, exponentOf, MAX_EXPONENT, MAX_INT, POW10, readNumber, writeNumber };
+export { decodeNumbers, encodeNumbers, exponentOf, MAX_EXPONENT, MAX_INT, POW10 };

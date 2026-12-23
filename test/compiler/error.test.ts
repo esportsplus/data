@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import error from '../../src/compiler/error';
-import { createValidator } from '../utils';
+import { createValidator, evaluate } from '../utils';
 
 
-function buildKeyValidator(key: string) {
-    return createValidator(
+async function buildKeyValidator(key: string) {
+    return await createValidator(
         `type T = { ${JSON.stringify(key)}: string };\n` +
         'validator.build<T>();\n'
     );
@@ -95,24 +95,22 @@ describe('Error: generate', () => {
             result = error.generate(message, { segments: [{ kind: 'key', name: 'name' }] });
 
         expect(result).toContain(`message: ${JSON.stringify(message)}`);
-        // eslint-disable-next-line no-new-func
-        expect(new Function('_errors', `${result}\nreturn _errors[0].message;`)()).toBe(message);
+        expect(evaluate(`${result}\nreturn _errors[0].message;`, { _errors: undefined })).toBe(message);
     });
 
     it('escapes a static path segment containing a quote and backslash', () => {
         let key = `it's "quoted"\\`,
             result = error.generate('bad', { segments: [{ kind: 'key', name: key }] });
 
-        // eslint-disable-next-line no-new-func
-        expect(new Function('_errors', `${result}\nreturn _errors[0].path;`)()).toBe(key);
+        expect(evaluate(`${result}\nreturn _errors[0].path;`, { _errors: undefined })).toBe(key);
     });
 });
 
 
 describe('Error: emitted module escaping', () => {
-    it('parses and validates keys containing a single quote, double quote, and space', () => {
+    it('parses and validates keys containing a single quote, double quote, and space', async () => {
         for (let key of ["it's", 'she said "hi"', 'has a space']) {
-            let validate = buildKeyValidator(key);
+            let validate = await buildKeyValidator(key);
 
             expect(validate({ [key]: 'value' }).ok).toBe(true);
 
@@ -123,25 +121,25 @@ describe('Error: emitted module escaping', () => {
         }
     });
 
-    it('parses and validates a key containing a newline', () => {
+    it('parses and validates a key containing a newline', async () => {
         let key = 'line one\nline two',
-            validate = buildKeyValidator(key);
+            validate = await buildKeyValidator(key);
 
         expect(validate({ [key]: 'value' }).ok).toBe(true);
         expect(validate({}).errors![0].path).toBe(key);
     });
 
-    it('parses and validates a key containing an emoji', () => {
+    it('parses and validates a key containing an emoji', async () => {
         let key = 'name\u{1F600}',
-            validate = buildKeyValidator(key);
+            validate = await buildKeyValidator(key);
 
         expect(validate({ [key]: 'value' }).ok).toBe(true);
         expect(validate({}).errors![0].path).toBe(key);
     });
 
-    it('reads the correct property for a backslash key instead of a backspace-miscompiled one', () => {
+    it('reads the correct property for a backslash key instead of a backspace-miscompiled one', async () => {
         let key = 'a\\b',
-            validate = buildKeyValidator(key);
+            validate = await buildKeyValidator(key);
 
         expect(key).toBe('a' + '\\' + 'b');
         expect(validate({ [key]: 'value' }).ok).toBe(true);
@@ -154,12 +152,12 @@ describe('Error: emitted module escaping', () => {
         expect(validate(backspaceKeyed).ok).toBe(false);
     });
 
-    it('preserves quotes and newlines in a custom error message verbatim', () => {
+    it('preserves quotes and newlines in a custom error message verbatim', async () => {
         let message = 'she said "hi"\nand it\'s true',
             code = `type User = { name: string };\n` +
                 `type UserErrors = { name: ${JSON.stringify(message)} };\n` +
                 'validator.build<User, UserErrors>();\n',
-            validate = createValidator(code);
+            validate = await createValidator(code);
 
         let result = validate({ name: 123 });
 
@@ -169,35 +167,35 @@ describe('Error: emitted module escaping', () => {
 });
 
 describe('Error: path fidelity', () => {
-    const paths = (source: string, input: unknown): string[] => {
-        let built = createValidator(source) as unknown as { validate?: (i: unknown) => unknown },
+    const paths = async (source: string, input: unknown): Promise<string[]> => {
+        let built = await createValidator(source) as unknown as { validate?: (i: unknown) => unknown },
             validate = (typeof built === 'function' ? built : built.validate) as (i: unknown) => { errors?: Array<{ path: string }> };
 
         return (validate(input).errors ?? []).map((error) => error.path);
     };
 
-    it('carries the array index into a nested property path', () => {
-        expect(paths('type U = { users: { id: string }[] };\nexport const x = validator.build<U>();', { users: [{ id: null }] }))
+    it('carries the array index into a nested property path', async () => {
+        expect(await paths('type U = { users: { id: string }[] };\nexport const x = validator.build<U>();', { users: [{ id: null }] }))
             .toEqual(['users[0].id']);
     });
 
-    it('carries the record key into a nested property path', () => {
-        expect(paths('type U = { m: Record<string, { a: string }> };\nexport const x = validator.build<U>();', { m: { k: { a: 1 } } }))
+    it('carries the record key into a nested property path', async () => {
+        expect(await paths('type U = { m: Record<string, { a: string }> };\nexport const x = validator.build<U>();', { m: { k: { a: 1 } } }))
             .toEqual(['m.k.a']);
     });
 
-    it('renders a tuple index with no stray dot', () => {
-        expect(paths('type U = { t: [string, number] };\nexport const x = validator.build<U>();', { t: ['a', 'b'] }))
+    it('renders a tuple index with no stray dot', async () => {
+        expect(await paths('type U = { t: [string, number] };\nexport const x = validator.build<U>();', { t: ['a', 'b'] }))
             .toEqual(['t[1]']);
     });
 
-    it('carries both indices through nested arrays', () => {
-        expect(paths('type U = { grid: number[][] };\nexport const x = validator.build<U>();', { grid: [[1, 'x']] }))
+    it('carries both indices through nested arrays', async () => {
+        expect(await paths('type U = { grid: number[][] };\nexport const x = validator.build<U>();', { grid: [[1, 'x']] }))
             .toEqual(['grid[0][1]']);
     });
 
-    it('bracket-quotes a dotted key so it cannot be read as nesting', () => {
-        expect(paths('type U = { a: { "b.c": string } };\nexport const x = validator.build<U>();', { a: { 'b.c': 1 } }))
+    it('bracket-quotes a dotted key so it cannot be read as nesting', async () => {
+        expect(await paths('type U = { a: { "b.c": string } };\nexport const x = validator.build<U>();', { a: { 'b.c': 1 } }))
             .toEqual(['a["b.c"]']);
     });
 });

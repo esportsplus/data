@@ -863,8 +863,8 @@ describe('Codec2', () => {
 
             expect(proto).not.toBe(Object.prototype);
             expect(Object.getPrototypeOf(proto)).toBe(null);
-            expect((decoded as Record<string, unknown>).hasOwnProperty).toBeUndefined();
-            expect((decoded as Record<string, unknown>).toString).toBeUndefined();
+            expect((decoded as { hasOwnProperty?: unknown }).hasOwnProperty).toBeUndefined();
+            expect((decoded as { toString?: unknown }).toString).toBeUndefined();
         });
     });
 

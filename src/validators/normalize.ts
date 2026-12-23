@@ -1,11 +1,11 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 
 const normalize: F & { nfd: F; nfkc: F; nfkd: F } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be NFC normalized';
 
         return (value, errors) => {
@@ -15,7 +15,7 @@ const normalize: F & { nfd: F; nfkc: F; nfkd: F } = Object.assign(
         };
     },
     {
-        nfd: (error?: string): ValidatorFunction<unknown> => {
+        nfd: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be NFD normalized';
 
             return (value, errors) => {
@@ -24,7 +24,7 @@ const normalize: F & { nfd: F; nfkc: F; nfkd: F } = Object.assign(
                 }
             };
         },
-        nfkc: (error?: string): ValidatorFunction<unknown> => {
+        nfkc: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be NFKC normalized';
 
             return (value, errors) => {
@@ -33,7 +33,7 @@ const normalize: F & { nfd: F; nfkc: F; nfkd: F } = Object.assign(
                 }
             };
         },
-        nfkd: (error?: string): ValidatorFunction<unknown> => {
+        nfkd: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be NFKD normalized';
 
             return (value, errors) => {

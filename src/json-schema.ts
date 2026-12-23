@@ -85,7 +85,7 @@ function emitObject(prop: AnalyzedProperty, constraints?: Map<string, JsonSchema
 
     // A null-prototype dict keeps a property literally named `__proto__` as a real own key;
     // a plain `{}` would invoke the inherited setter and silently drop it.
-    let props: Record<string, JsonSchema> = Object.create(null),
+    let props: Record<string, JsonSchema> = Object.create(null) as Record<string, JsonSchema>,
         required: string[] = [];
 
     for (let i = 0, n = properties.length; i < n; i++) {
@@ -231,7 +231,7 @@ function mergeConstraint(schema: JsonSchema, fragment: JsonSchema): void {
             let length = Math.min(target.anyOf.length, (source.anyOf as JsonSchema[]).length);
 
             for (let j = 0; j < length; j++) {
-                let branch = target.anyOf[j],
+                let branch = (target.anyOf as unknown[])[j],
                     incoming = (source.anyOf as JsonSchema[])[j];
 
                 if (isSchemaRecord(branch) && isSchemaRecord(incoming)) {

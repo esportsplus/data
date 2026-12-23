@@ -166,7 +166,7 @@ describe('M4b fix — async batch is lossless under a bounded cache', () => {
         let result = await async.all([1, 1, 2, 2, 1]);
 
         expect(seen.length).toBe(1);
-        expect(seen[0]!.slice().sort()).toEqual([1, 2]);
+        expect(seen[0]!.slice().sort((a, b) => a - b)).toEqual([1, 2]);
         expect(result.get(1)!.hash).toBe(1);
         expect(result.get(2)!.hash).toBe(2);
     });

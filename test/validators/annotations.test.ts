@@ -4,10 +4,10 @@ import { trim } from '../../src/transformers';
 import type { ErrorType } from '../../src/types';
 
 
-function collect(validator: (value: unknown, errors: ErrorType) => void, value: unknown): string[] {
+function collect(validator: (value: unknown, errors: ErrorType) => unknown, value: unknown): string[] {
     let errors: string[] = [];
 
-    validator(value, { push: (message) => errors.push(message) });
+    void validator(value, { push: (message) => errors.push(message) });
 
     return errors;
 }

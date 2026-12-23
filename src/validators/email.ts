@@ -1,7 +1,7 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 let GENERAL_REGEX = /^[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-zA-Z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,
     HTML5_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/,
@@ -17,23 +17,23 @@ function check(value: unknown, errors: { push(message: string): void }, re: RegE
 
 
 const email: F & { html5: F; rfc5322: F; unicode: F } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid email';
 
         return (value, errors) => check(value, errors, GENERAL_REGEX, msg);
     },
     {
-        html5: (error?: string): ValidatorFunction<unknown> => {
+        html5: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid email';
 
             return (value, errors) => check(value, errors, HTML5_REGEX, msg);
         },
-        rfc5322: (error?: string): ValidatorFunction<unknown> => {
+        rfc5322: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid email';
 
             return (value, errors) => check(value, errors, RFC5322_REGEX, msg);
         },
-        unicode: (error?: string): ValidatorFunction<unknown> => {
+        unicode: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid email';
 
             return (value, errors) => check(value, errors, UNICODE_REGEX, msg);

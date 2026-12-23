@@ -1,3 +1,15 @@
 {
-    "extends": "@esportsplus/typescript/tsconfig.package.json"
+    "extends": "@esportsplus/typescript/tsconfig.package.json",
+    "tsc-guard": {
+        "deadcode": {
+            "ignore": [
+                "package.json#esbuild",
+                "package.json#typescript",
+                "package.json#vite",
+                "src/compiler/index.ts#findUntransformed",
+                "src/sbc/index.ts#Encodable",
+                "src/sbc/platform.ts#browser"
+            ]
+        }
+    }
 }

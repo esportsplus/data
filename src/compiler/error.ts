@@ -107,4 +107,4 @@ const messageKey = (mode: PathMode): string | undefined => {
 
 
 export default { generate };
-export { emitString, messageKey, ERRORS_VARIABLE, resolvePath };
+export { emitString, ERRORS_VARIABLE, resolvePath };

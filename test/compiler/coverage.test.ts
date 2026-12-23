@@ -34,7 +34,7 @@ function project(files: Record<string, string>) {
 
     plugin.configResolved({ command: 'build', root: directory });
 
-    return (name: string) => plugin.transform.handler(files[name], directory + '/' + name)?.code ?? files[name];
+    return async (name: string) => (await plugin.transform.handler(files[name], directory + '/' + name))?.code ?? files[name];
 }
 
 
@@ -48,7 +48,7 @@ afterEach(() => {
 
 
 describe('compiler coverage', () => {
-    it('compiles validator reached through a renamed barrel, nested namespaces and a cross-module const alias', () => {
+    it('compiles validator reached through a renamed barrel, nested namespaces and a cross-module const alias', async () => {
         let transform = project({
                 'types.ts': TYPES,
                 'barrel.ts': [
@@ -67,13 +67,13 @@ describe('compiler coverage', () => {
                     "export const d = B.D['validator'].toJsonSchema<Plain>();"
                 ].join('\n')
             }),
-            output = transform('app.ts');
+            output = await transform('app.ts');
 
         expect(output).not.toMatch(/\.(build|toJsonSchema)</);
         expect(output).toContain('toJsonSchema:');
     });
 
-    it('fails the build on a use of validator that cannot be compiled, naming each location', () => {
+    it('fails the build on a use of validator that cannot be compiled, naming each location', async () => {
         let transform = project({
                 'app.ts': [
                     "import { validator } from '@esportsplus/data';",
@@ -83,10 +83,10 @@ describe('compiler coverage', () => {
                 ].join('\n')
             });
 
-        expect(() => transform('app.ts')).toThrow(/app\.ts:3:6[\s\S]*app\.ts:4:19/);
+        await expect(transform('app.ts')).rejects.toThrow(/app\.ts:3:6[\s\S]*app\.ts:4:19/);
     });
 
-    it('applies a brand registration reached only through a barrel', () => {
+    it('applies a brand registration reached only through a barrel', async () => {
         let transform = project({
                 'types.ts': TYPES,
                 'validation.ts': [
@@ -103,10 +103,10 @@ describe('compiler coverage', () => {
                 ].join('\n')
             });
 
-        expect(transform('app.ts')).toContain('slug too short');
+        expect(await transform('app.ts')).toContain('slug too short');
     });
 
-    it('fails the build when a brand is registered more than once elsewhere', () => {
+    it('fails the build when a brand is registered more than once elsewhere', async () => {
         let registration = (message: string) => [
                 "import { validator } from '@esportsplus/data';",
                 "import type { ErrorType, Slug } from './types';",
@@ -123,7 +123,7 @@ describe('compiler coverage', () => {
                 ].join('\n')
             });
 
-        expect(() => transform('app.ts')).toThrow(/'slug'.*one\.ts.*two\.ts/);
+        await expect(transform('app.ts')).rejects.toThrow(/'slug'.*one\.ts.*two\.ts/);
     });
 
     it('rejects a bundle chunk that still contains an uncompiled validator stub', () => {

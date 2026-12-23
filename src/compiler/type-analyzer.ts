@@ -76,22 +76,22 @@ const BRAND_KEY = '__brand';
 const MAX_ANALYSIS_DEPTH = 512;
 
 
-let cache = new WeakMap<ts.TypeNode, AnalyzedType>(),
-    rootCache = new WeakMap<ts.TypeNode, AnalyzedProperty>();
+let cache = new WeakMap<AnalyzedProperty, AnalyzedType>(),
+    rootCache = new WeakMap<ts.TypeNode, Promise<AnalyzedProperty>>();
 
 
-function analyzeArrayType(
+async function analyzeArrayType(
     type: ts.Type,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
-    let typeArgs = checker.getTypeArguments(type as ts.TypeReference);
+): Promise<AnalyzedProperty> {
+    let typeArgs = await checker.getTypeArguments(type as ts.TypeReference);
 
     if (typeArgs && typeArgs.length > 0) {
         return {
-            itemType: analyzePropertyType(typeArgs[0], 'item', false, checker, ctx),
+            itemType: await analyzePropertyType(typeArgs[0], 'item', false, checker, ctx),
             name,
             optional,
             type: 'array'
@@ -109,13 +109,13 @@ function analyzeArrayType(
 // A cycle back to the schema root emits $ref '#'; a cycle to a non-root named type
 // emits a $defs entry keyed by the type name. checker.getPropertiesOfType has already
 // merged an all-object intersection's members, so it flattens through here unchanged.
-function analyzeObjectShape(
+async function analyzeObjectShape(
     type: ts.Type,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
+): Promise<AnalyzedProperty> {
     let typeKey = keyOf(type);
 
     if (ctx.visited.has(typeKey)) {
@@ -123,11 +123,11 @@ function analyzeObjectShape(
             return { name, optional, ref: '#', type: 'object' };
         }
 
-        let defKey = defName(type);
+        let defKey = await defName(type);
 
         if (!ctx.defs.has(typeKey)) {
             ctx.defs.set(typeKey, { name: defKey, optional: false, type: 'object' });
-            ctx.defs.set(typeKey, defSchema(type, defKey, checker, ctx));
+            ctx.defs.set(typeKey, await defSchema(type, defKey, checker, ctx));
         }
 
         return { name, optional, ref: '#/$defs/' + defKey, type: 'object' };
@@ -138,7 +138,7 @@ function analyzeObjectShape(
     let result: AnalyzedProperty = {
         name,
         optional,
-        properties: extractProperties(type, checker, ctx),
+        properties: await extractProperties(type, checker, ctx),
         type: 'object'
     };
 
@@ -147,35 +147,35 @@ function analyzeObjectShape(
     return result;
 }
 
-function analyzeMapType(
+async function analyzeMapType(
     type: ts.Type,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
-    let typeArgs = checker.getTypeArguments(type as ts.TypeReference);
+): Promise<AnalyzedProperty> {
+    let typeArgs = await checker.getTypeArguments(type as ts.TypeReference);
 
     return {
         keyType: typeArgs[0]
-            ? analyzePropertyType(typeArgs[0], 'key', false, checker, ctx)
+            ? await analyzePropertyType(typeArgs[0], 'key', false, checker, ctx)
             : { name: 'key', optional: false, type: 'unknown' },
         name,
         optional,
         type: 'map',
         valueType: typeArgs[1]
-            ? analyzePropertyType(typeArgs[1], 'value', false, checker, ctx)
+            ? await analyzePropertyType(typeArgs[1], 'value', false, checker, ctx)
             : { name: 'value', optional: false, type: 'unknown' }
     };
 }
 
-function analyzePropertyType(
+async function analyzePropertyType(
     type: ts.Type,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
+): Promise<AnalyzedProperty> {
     if (ctx.depth >= MAX_ANALYSIS_DEPTH) {
         throw new Error('TypeAnalyzer: recursion depth exceeded');
     }
@@ -200,7 +200,7 @@ function analyzePropertyType(
         }
 
         if (type.isIntersectionType()) {
-            let branded = split(type, checker);
+            let branded = await split(type, checker);
 
             // The brand member has no runtime value: the value validates as the type it brands,
             // then against the brand's registration
@@ -208,17 +208,17 @@ function analyzePropertyType(
                 let result: AnalyzedProperty;
 
                 if (branded.rest.length === 1) {
-                    result = analyzePropertyType(branded.rest[0], name, optional, checker, ctx);
+                    result = await analyzePropertyType(branded.rest[0], name, optional, checker, ctx);
                 }
                 else if (isAllObject(branded.rest)) {
-                    result = analyzeObjectShape(type, name, optional, checker, ctx);
+                    result = await analyzeObjectShape(type, name, optional, checker, ctx);
                     result.properties = result.properties?.filter(property => property.name !== BRAND_KEY);
                 }
                 else {
                     let intersectionTypes: AnalyzedProperty[] = [];
 
                     for (let i = 0, n = branded.rest.length; i < n; i++) {
-                        intersectionTypes.push(analyzePropertyType(branded.rest[i], name, false, checker, ctx));
+                        intersectionTypes.push(await analyzePropertyType(branded.rest[i], name, false, checker, ctx));
                     }
 
                     result = { intersectionTypes, name, optional, type: 'intersection' };
@@ -229,19 +229,19 @@ function analyzePropertyType(
                 return result;
             }
 
-            let constituents = type.getTypes();
+            let constituents = await type.getTypes();
 
             // All-object intersection: the checker has already merged the members - emit
             // one flat object schema (and a normal object validator). Otherwise reserve
             // `allOf` of the constituent schemas.
             if (isAllObject(constituents)) {
-                return analyzeObjectShape(type, name, optional, checker, ctx);
+                return await analyzeObjectShape(type, name, optional, checker, ctx);
             }
 
             let intersectionTypes: AnalyzedProperty[] = [];
 
             for (let i = 0, n = constituents.length; i < n; i++) {
-                intersectionTypes.push(analyzePropertyType(constituents[i], name, false, checker, ctx));
+                intersectionTypes.push(await analyzePropertyType(constituents[i], name, false, checker, ctx));
             }
 
             return { intersectionTypes, name, optional, type: 'intersection' };
@@ -290,7 +290,7 @@ function analyzePropertyType(
         // runtime check must enforce; a placeholder we cannot render exactly is a hard error
         // rather than a silent widen to `string`.
         if (type.isTemplateLiteralType()) {
-            return { name, optional, pattern: '^(?:' + templatePlaceholderList(type, checker) + ')$', type: 'string' };
+            return { name, optional, pattern: '^(?:' + await templatePlaceholderList(type, checker) + ')$', type: 'string' };
         }
 
         // A bigint LITERAL keeps its exact value; an unbranded `bigint` is validated by typeof.
@@ -302,20 +302,22 @@ function analyzePropertyType(
             return { name, optional, type: 'bigint' };
         }
 
-        if (checker.isTupleType(type)) {
-            return analyzeTupleType(type as ts.TupleType, name, optional, checker, ctx);
+        let [array, tuple] = await Promise.all([checker.isArrayType(type), checker.isTupleType(type)]);
+
+        if (tuple) {
+            return await analyzeTupleType(type as ts.TupleType, name, optional, checker, ctx);
         }
 
-        if (checker.isArrayType(type)) {
-            return analyzeArrayType(type, name, optional, checker, ctx);
+        if (array) {
+            return await analyzeArrayType(type, name, optional, checker, ctx);
         }
 
         if (type.isUnionType()) {
-            return analyzeUnionType(type, name, optional, checker, ctx);
+            return await analyzeUnionType(type, name, optional, checker, ctx);
         }
 
         if (type.flags & ts.TypeFlags.Object) {
-            let symbol = type.getSymbol();
+            let symbol = await type.getSymbol();
 
             // Check for Date type
             if (symbol && symbol.name === 'Date') {
@@ -326,7 +328,7 @@ function analyzePropertyType(
                 let symbolName = symbol.name;
 
                 if (symbolName === 'Array') {
-                    return analyzeArrayType(type, name, optional, checker, ctx);
+                    return await analyzeArrayType(type, name, optional, checker, ctx);
                 }
 
                 if (symbolName === 'Function') {
@@ -334,7 +336,7 @@ function analyzePropertyType(
                 }
 
                 if (symbolName === 'Map') {
-                    return analyzeMapType(type, name, optional, checker, ctx);
+                    return await analyzeMapType(type, name, optional, checker, ctx);
                 }
 
                 // Promise carries no runtime-checkable shape - accept any value
@@ -343,23 +345,29 @@ function analyzePropertyType(
                 }
 
                 if (symbolName === 'Set') {
-                    return analyzeSetType(type, name, optional, checker, ctx);
+                    return await analyzeSetType(type, name, optional, checker, ctx);
                 }
             }
 
+            let [indexes, properties, signatures] = await Promise.all([
+                    checker.getIndexInfosOfType(type),
+                    checker.getPropertiesOfType(type),
+                    checker.getSignaturesOfType(type, ts.SignatureKind.Call)
+                ]);
+
             // Anonymous callable (e.g. `() => void` has symbol name `__type`)
-            if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0) {
+            if (signatures.length > 0) {
                 return { name, optional, type: 'function' };
             }
 
             // Check for Record/index signature
-            let info = stringIndexInfo(type, checker);
+            let info = await stringIndexInfo(indexes, checker);
 
             // Only treat as record if it has no explicit properties (pure index signature)
-            if (info && checker.getPropertiesOfType(type).length === 0) {
-                let key = analyzePropertyType(info.keyType, 'key', false, checker, ctx),
+            if (info && properties.length === 0) {
+                let key = await analyzePropertyType(info.keyType, 'key', false, checker, ctx),
                     result: AnalyzedProperty = {
-                        indexType: analyzePropertyType(info.valueType, 'value', false, checker, ctx),
+                        indexType: await analyzePropertyType(info.valueType, 'value', false, checker, ctx),
                         name,
                         optional,
                         type: 'record'
@@ -373,7 +381,7 @@ function analyzePropertyType(
                 return result;
             }
 
-            return analyzeObjectShape(type, name, optional, checker, ctx);
+            return await analyzeObjectShape(type, name, optional, checker, ctx);
         }
 
         return { name, optional, type: 'unknown' };
@@ -383,48 +391,67 @@ function analyzePropertyType(
     }
 }
 
-function analyzeSetType(
+async function analyzeRoot(typeNode: ts.TypeNode, checker: ts.Checker): Promise<AnalyzedProperty> {
+    let type = await checker.getTypeAtLocation(typeNode);
+
+    if (type === undefined) {
+        throw new Error('TypeAnalyzer: unable to resolve the type argument');
+    }
+
+    let ctx: AnalyzeContext = { defs: new Map<TypeKey, AnalyzedProperty>(), depth: 0, root: keyOf(type), visited: new Set<TypeKey>() },
+        result = await analyzePropertyType(type, await checker.typeToString(type), false, checker, ctx);
+
+    if (ctx.defs.size > 0) {
+        result.defs = ctx.defs;
+    }
+
+    return result;
+}
+
+async function analyzeSetType(
     type: ts.Type,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
-    let typeArgs = checker.getTypeArguments(type as ts.TypeReference);
+): Promise<AnalyzedProperty> {
+    let typeArgs = await checker.getTypeArguments(type as ts.TypeReference);
 
     return {
         name,
         optional,
         type: 'set',
         valueType: typeArgs[0]
-            ? analyzePropertyType(typeArgs[0], 'value', false, checker, ctx)
+            ? await analyzePropertyType(typeArgs[0], 'value', false, checker, ctx)
             : { name: 'value', optional: false, type: 'unknown' }
     };
 }
 
-function analyzeTupleType(
+async function analyzeTupleType(
     type: ts.TupleType,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
-    let elements = checker.getTypeArguments(type),
-        elementFlags = (type.getTarget() as ts.TupleType).elementFlags,
+): Promise<AnalyzedProperty> {
+    let elements = await checker.getTypeArguments(type),
+        elementFlags = (await type.getTarget()).elementFlags,
         restType: AnalyzedProperty | undefined,
         tupleTypes: AnalyzedProperty[] = [];
+
+    await prefetch(elements, checker);
 
     for (let i = 0, n = elements.length; i < n; i++) {
         let flags = elementFlags?.[i] ?? 0;
 
         if (flags & (ts.ElementFlags.Rest | ts.ElementFlags.Variadic)) {
-            restType = analyzePropertyType(elements[i], 'rest', false, checker, ctx);
+            restType = await analyzePropertyType(elements[i], 'rest', false, checker, ctx);
 
             continue;
         }
 
         tupleTypes.push(
-            analyzePropertyType(elements[i], `${i}`, !!(flags & ts.ElementFlags.Optional), checker, ctx)
+            await analyzePropertyType(elements[i], `${i}`, !!(flags & ts.ElementFlags.Optional), checker, ctx)
         );
     }
 
@@ -437,23 +464,25 @@ function analyzeTupleType(
     return result;
 }
 
-function analyzeUnionType(
+async function analyzeUnionType(
     type: ts.UnionType,
     name: string,
     optional: boolean,
     checker: ts.Checker,
     ctx: AnalyzeContext
-): AnalyzedProperty {
+): Promise<AnalyzedProperty> {
     let branded = new Map<string, LiteralValue[]>(),
         literals: LiteralValue[] = [],
         nullable = false,
         types: AnalyzedProperty[] = [],
-        unionTypes = type.getTypes();
+        unionTypes = await type.getTypes();
+
+    await prefetch(unionTypes, checker);
 
     for (let i = 0, n = unionTypes.length; i < n; i++) {
         let t = unionTypes[i],
             flags = t.flags,
-            literal = t.isIntersectionType() ? brandedLiteral(t, checker) : null;
+            literal = t.isIntersectionType() ? await brandedLiteral(t, checker) : null;
 
         // `Brand<boolean | 'a', B>` distributes into one branded member per literal; regroup them
         // so the brand applies once to the whole literal set
@@ -484,7 +513,7 @@ function analyzeUnionType(
         }
         // Non-literal type - analyze recursively
         else {
-            types.push( analyzePropertyType(t, name, false, checker, ctx) );
+            types.push( await analyzePropertyType(t, name, false, checker, ctx) );
         }
     }
 
@@ -521,14 +550,14 @@ function analyzeUnionType(
 
 // Render the inner pattern of a template literal type: literal text segments escaped,
 // placeholder spans replaced by a regex fragment that mirrors the placeholder's type.
-function templatePlaceholderList(type: ts.TemplateLiteralType, checker: ts.Checker): string {
+async function templatePlaceholderList(type: ts.TemplateLiteralType, checker: ts.Checker): Promise<string> {
     let texts = type.texts,
-        types = type.getTypes(),
+        types = await type.getTypes(),
         pattern = '';
 
     for (let i = 0, n = types.length; i < n; i++) {
         pattern += escapeRegExp(texts[i] ?? '');
-        pattern += templatePlaceholderPattern(types[i], checker);
+        pattern += await templatePlaceholderPattern(types[i], checker);
     }
 
     pattern += escapeRegExp(texts[types.length] ?? '');
@@ -536,7 +565,7 @@ function templatePlaceholderList(type: ts.TemplateLiteralType, checker: ts.Check
     return pattern;
 }
 
-function templatePlaceholderPattern(type: ts.Type, checker: ts.Checker): string {
+async function templatePlaceholderPattern(type: ts.Type, checker: ts.Checker): Promise<string> {
     if (type.isStringLiteralType()) {
         return escapeRegExp(type.value);
     }
@@ -560,17 +589,17 @@ function templatePlaceholderPattern(type: ts.Type, checker: ts.Checker): string 
 
     if (type.isUnionType()) {
         let parts: string[] = [],
-            constituents = type.getTypes();
+            constituents = await type.getTypes();
 
         for (let i = 0, n = constituents.length; i < n; i++) {
-            parts.push(templatePlaceholderPattern(constituents[i], checker));
+            parts.push(await templatePlaceholderPattern(constituents[i], checker));
         }
 
         return '(?:' + parts.join('|') + ')';
     }
 
     if (type.isTemplateLiteralType()) {
-        return templatePlaceholderList(type, checker);
+        return await templatePlaceholderList(type, checker);
     }
 
     if (type.flags & ts.TypeFlags.String) {
@@ -595,28 +624,28 @@ function templatePlaceholderPattern(type: ts.Type, checker: ts.Checker): string 
         return 'undefined';
     }
 
-    throw new Error(`TypeAnalyzer: unsupported template literal placeholder '${checker.typeToString(type)}'`);
+    throw new Error(`TypeAnalyzer: unsupported template literal placeholder '${await checker.typeToString(type)}'`);
 }
 
 // The `{ __brand: B }` member of `Brand<T, B>`: a lone string-literal `__brand` property
-function brandOf(type: ts.Type, checker: ts.Checker): string | undefined {
+async function brandOf(type: ts.Type, checker: ts.Checker): Promise<string | undefined> {
     if ((type.flags & ts.TypeFlags.Object) === 0) {
         return undefined;
     }
 
-    let property = checker.getPropertyOfType(type, BRAND_KEY);
+    let property = await checker.getPropertyOfType(type, BRAND_KEY);
 
-    if (!property || checker.getPropertiesOfType(type).length !== 1) {
+    if (!property || (await checker.getPropertiesOfType(type)).length !== 1) {
         return undefined;
     }
 
-    let value = checker.getTypeOfSymbol(property);
+    let value = await checker.getTypeOfSymbol(property);
 
     return value !== undefined && value.isStringLiteralType() ? value.value : undefined;
 }
 
-function brandedLiteral(type: ts.IntersectionType, checker: ts.Checker): { brand: string; value: LiteralValue } | null {
-    let branded = split(type, checker);
+async function brandedLiteral(type: ts.IntersectionType, checker: ts.Checker): Promise<{ brand: string; value: LiteralValue } | null> {
+    let branded = await split(type, checker);
 
     if (branded.brand === undefined || branded.rest.length !== 1) {
         return null;
@@ -639,10 +668,10 @@ function brandedLiteral(type: ts.IntersectionType, checker: ts.Checker): { brand
     return null;
 }
 
-function defName(type: ts.Type): string {
-    let symbol = type.getAliasSymbol() ?? type.getSymbol(),
+async function defName(type: ts.Type): Promise<string> {
+    let symbol = await type.getAliasSymbol() ?? await type.getSymbol(),
         name = symbol?.name,
-        declaration = symbol?.declarations[0]?.resolve() as { name?: ts.Node } | undefined;
+        declaration = await symbol?.declarations[0]?.resolve() as { name?: ts.Node } | undefined;
 
     if ((name === undefined || name === '__type' || name === '__object' || !IDENTIFIER.test(name)) &&
         declaration?.name !== undefined && ts.isIdentifier(declaration.name)) {
@@ -659,26 +688,32 @@ function defName(type: ts.Type): string {
 // Build a self-contained $defs entry for a non-root named recursive type. A fresh
 // visited set lets the type's own shape expand once; back-edges to it resolve to its
 // reserved $defs key.
-function defSchema(type: ts.Type, key: string, checker: ts.Checker, ctx: AnalyzeContext): AnalyzedProperty {
+async function defSchema(type: ts.Type, key: string, checker: ts.Checker, ctx: AnalyzeContext): Promise<AnalyzedProperty> {
     let saved = ctx.visited;
 
     ctx.visited = new Set<TypeKey>();
     ctx.visited.add(keyOf(type));
 
-    let properties = extractProperties(type, checker, ctx);
+    let properties = await extractProperties(type, checker, ctx);
 
     ctx.visited = saved;
 
     return { name: key, optional: false, properties, type: 'object' };
 }
 
-function extractProperties(type: ts.Type, checker: ts.Checker, ctx: AnalyzeContext): AnalyzedProperty[] {
-    let props = checker.getPropertiesOfType(type),
+async function extractProperties(type: ts.Type, checker: ts.Checker, ctx: AnalyzeContext): Promise<AnalyzedProperty[]> {
+    let props = await checker.getPropertiesOfType(type),
+        [declarations, types] = await Promise.all([
+            Promise.all(props.map(async (prop) => prop.valueDeclaration?.resolve())),
+            Promise.all(props.map((prop) => checker.getTypeOfSymbol(prop)))
+        ]),
         result: AnalyzedProperty[] = [];
+
+    await prefetch(types, checker);
 
     for (let i = 0, n = props.length; i < n; i++) {
         let prop = props[i],
-            propType = checker.getTypeOfSymbol(prop);
+            propType: ts.Type | undefined = types[i];
 
         // A property whose type the checker cannot resolve would silently analyze as `unknown`
         // and emit a validator that accepts anything, so refuse to emit rather than widen.
@@ -687,8 +722,8 @@ function extractProperties(type: ts.Type, checker: ts.Checker, ctx: AnalyzeConte
         }
 
         let optional = !!(prop.flags & ts.SymbolFlags.Optional),
-            declaration = prop.valueDeclaration?.resolve(),
-            analyzed = analyzePropertyType(
+            declaration = declarations[i],
+            analyzed = await analyzePropertyType(
                 propType,
                 prop.name,
                 // Symbol's Optional flag is the source of truth for resolved types
@@ -750,19 +785,50 @@ function isReadonly(node: ts.Node): boolean {
     return false;
 }
 
-function split(type: ts.IntersectionType, checker: ts.Checker): { brand: string | undefined; rest: ts.Type[] } {
+// Asks every sibling at once what its own analysis asks first, for the memoized checker to answer it
+// from. The analysis itself stays one type at a time in source order: `visited`, `defs` and `depth`
+// describe the path being walked, and the first failure in source order is the one reported.
+async function prefetch(types: readonly (ts.Type | undefined)[], checker: ts.Checker): Promise<void> {
+    await Promise.all(types.map(async (type) => {
+        if (type === undefined) {
+            return;
+        }
+
+        if (type.isIntersectionType()) {
+            let members = await type.getTypes();
+
+            await Promise.all(members.map((member) => brandOf(member, checker)));
+        }
+        else if (type.isUnionType()) {
+            await type.getTypes();
+        }
+        else if (type.flags & ts.TypeFlags.Object) {
+            let [array, tuple] = await Promise.all([checker.isArrayType(type), checker.isTupleType(type), type.getSymbol()]);
+
+            if (array || tuple) {
+                await checker.getTypeArguments(type as ts.TypeReference);
+            }
+            else {
+                await Promise.all([checker.getPropertiesOfType(type), checker.getSignaturesOfType(type, ts.SignatureKind.Call)]);
+            }
+        }
+    }));
+}
+
+async function split(type: ts.IntersectionType, checker: ts.Checker): Promise<{ brand: string | undefined; rest: ts.Type[] }> {
     let brand: string | undefined,
-        constituents = type.getTypes(),
+        constituents = await type.getTypes(),
+        brands = await Promise.all(constituents.map((constituent) => brandOf(constituent, checker))),
         rest: ts.Type[] = [];
 
     for (let i = 0, n = constituents.length; i < n; i++) {
-        let found = brandOf(constituents[i], checker);
+        let found = brands[i];
 
         if (found === undefined) {
             rest.push(constituents[i]);
         }
         else if (brand !== undefined && brand !== found) {
-            throw new Error(`TypeAnalyzer: '${checker.typeToString(type)}' carries more than one brand ('${brand}', '${found}')`);
+            throw new Error(`TypeAnalyzer: '${await checker.typeToString(type)}' carries more than one brand ('${brand}', '${found}')`);
         }
         else {
             brand = found;
@@ -772,16 +838,14 @@ function split(type: ts.IntersectionType, checker: ts.Checker): { brand: string 
     return { brand, rest };
 }
 
-function stringIndexInfo(type: ts.Type, checker: ts.Checker): ts.IndexInfo | undefined {
-    let infos = checker.getIndexInfosOfType(type);
-
+async function stringIndexInfo(infos: readonly ts.IndexInfo[], checker: ts.Checker): Promise<ts.IndexInfo | undefined> {
     // A branded key (`Record<Brand<string, ...>, V>`) resolves to a `string & {...}`
     // intersection whose flags are Intersection, not String, so match on the resolved
     // base type instead of the raw flag or the whole record's entries are dropped.
     for (let i = 0, n = infos.length; i < n; i++) {
         let key = infos[i].keyType;
 
-        if (resolveBrandedType(key, checker).base === 'string' || key.flags & ts.TypeFlags.TemplateLiteral) {
+        if ((await resolveBrandedType(key, checker)).base === 'string' || key.flags & ts.TypeFlags.TemplateLiteral) {
             return infos[i];
         }
     }
@@ -790,60 +854,53 @@ function stringIndexInfo(type: ts.Type, checker: ts.Checker): ts.IndexInfo | und
 }
 
 
-const analyzeRootType = (typeNode: ts.TypeNode, checker: ts.Checker): AnalyzedProperty => {
+// Concurrent callers of one node share the analysis; a failed one is analyzed again by the next caller
+const analyzeRootType = (typeNode: ts.TypeNode, checker: ts.Checker): Promise<AnalyzedProperty> => {
     let cached = rootCache.get(typeNode);
 
     if (cached) {
         return cached;
     }
 
-    let type = checker.getTypeAtLocation(typeNode);
-
-    if (type === undefined) {
-        throw new Error('TypeAnalyzer: unable to resolve the type argument');
-    }
-
-    let ctx: AnalyzeContext = { defs: new Map<TypeKey, AnalyzedProperty>(), depth: 0, root: keyOf(type), visited: new Set<TypeKey>() },
-        result = analyzePropertyType(type, checker.typeToString(type), false, checker, ctx);
-
-    if (ctx.defs.size > 0) {
-        result.defs = ctx.defs;
-    }
+    let result = analyzeRoot(typeNode, checker);
 
     rootCache.set(typeNode, result);
+    result.catch(() => {
+        rootCache.delete(typeNode);
+    });
 
     return result;
 };
 
-const analyzeType = (typeNode: ts.TypeNode, checker: ts.Checker): AnalyzedType => {
-    let cached = cache.get(typeNode);
+const analyzeType = async (typeNode: ts.TypeNode, checker: ts.Checker): Promise<AnalyzedType> => {
+    let root = await analyzeRootType(typeNode, checker),
+        cached = cache.get(root);
 
     if (cached) {
         return cached;
     }
 
-    let root = analyzeRootType(typeNode, checker),
-        result: AnalyzedType = {
+    let result: AnalyzedType = {
             name: root.name,
             properties: root.type === 'object' ? (root.properties ?? []) : [],
             root
         };
 
-    cache.set(typeNode, result);
+    cache.set(root, result);
 
     return result;
 };
 
-const resolveBrandedType = (type: ts.Type, checker: ts.Checker): BrandedTypeInfo => {
+const resolveBrandedType = async (type: ts.Type, checker: ts.Checker): Promise<BrandedTypeInfo> => {
     if (type.isUnionType()) {
         // `Brand<boolean, B>` is `(false & ...) | (true & ...)`: branded only when every member
         // carries the same brand
         let base: BaseType | undefined,
             brand: string | undefined,
-            members = type.getTypes();
+            members = await type.getTypes();
 
         for (let i = 0, n = members.length; i < n; i++) {
-            let member = resolveBrandedType(members[i], checker);
+            let member = await resolveBrandedType(members[i], checker);
 
             if (member.brand === undefined || (brand !== undefined && member.brand !== brand)) {
                 return { base: 'unknown' };
@@ -872,10 +929,10 @@ const resolveBrandedType = (type: ts.Type, checker: ts.Checker): BrandedTypeInfo
         return { base: 'unknown' };
     }
 
-    let branded = split(type, checker);
+    let branded = await split(type, checker);
 
     return {
-        base: branded.rest.length === 1 ? resolveBrandedType(branded.rest[0], checker).base : 'unknown',
+        base: branded.rest.length === 1 ? (await resolveBrandedType(branded.rest[0], checker)).base : 'unknown',
         brand: branded.brand
     };
 };

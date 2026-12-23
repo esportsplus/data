@@ -1,14 +1,14 @@
-import type { ValidatorFunction } from '~/types';
+import type { ErrorType } from '~/types';
 
 
-type F = (error?: string) => ValidatorFunction<unknown>;
+type F = (error?: string) => (value: unknown, errors: ErrorType) => void;
 
 let COLOR_REGEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/,
     HEX_REGEX = /^[0-9a-fA-F]+$/;
 
 
 const hex: F & { color: F } = Object.assign(
-    (error?: string): ValidatorFunction<unknown> => {
+    (error?: string): (value: unknown, errors: ErrorType) => void => {
         let msg = error || 'must be a valid hexadecimal string';
 
         return (value, errors) => {
@@ -18,7 +18,7 @@ const hex: F & { color: F } = Object.assign(
         };
     },
     {
-        color: (error?: string): ValidatorFunction<unknown> => {
+        color: (error?: string): (value: unknown, errors: ErrorType) => void => {
             let msg = error || 'must be a valid hex color';
 
             return (value, errors) => {

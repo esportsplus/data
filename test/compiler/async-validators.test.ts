@@ -4,8 +4,8 @@ import { createValidator, transformCode } from '../utils';
 
 describe('Async Validators', () => {
     describe('generated code detection', () => {
-        it('generates async function when async config is provided', () => {
-            let code = transformCode(`
+        it('generates async function when async config is provided', async () => {
+            let code = await transformCode(`
                 type User = { name: string };
                 validator.build<User>({
                     name: async (value, errors) => {
@@ -17,8 +17,8 @@ describe('Async Validators', () => {
             expect(code).toContain('async (_input)');
         });
 
-        it('generates async function when await keyword is in config body', () => {
-            let code = transformCode(`
+        it('generates async function when await keyword is in config body', async () => {
+            let code = await transformCode(`
                 type User = { name: string };
                 validator.build<User>({
                     name: (value, errors) => {
@@ -30,8 +30,8 @@ describe('Async Validators', () => {
             expect(code).toContain('async (_input)');
         });
 
-        it('generates sync function when no async/await in config', () => {
-            let code = transformCode(`
+        it('generates sync function when no async/await in config', async () => {
+            let code = await transformCode(`
                 type User = { name: string };
                 validator.build<User>({
                     name: (value, errors) => {
@@ -44,8 +44,8 @@ describe('Async Validators', () => {
             expect(code).toContain('(_input)');
         });
 
-        it('generates sync function when no config argument', () => {
-            let code = transformCode(`
+        it('generates sync function when no config argument', async () => {
+            let code = await transformCode(`
                 type User = { name: string };
                 validator.build<User>();
             `);
@@ -56,8 +56,8 @@ describe('Async Validators', () => {
     });
 
     describe('async function extraction', () => {
-        it('generated code includes async prefix before (_input)', () => {
-            let code = transformCode(`
+        it('generated code includes async prefix before (_input)', async () => {
+            let code = await transformCode(`
                 type User = { name: string };
                 validator.build<User>({
                     name: async (value, errors) => {
@@ -70,10 +70,11 @@ describe('Async Validators', () => {
             let asyncMatch = code.match(/async\s+\(_input\)\s*=>/);
 
             expect(asyncMatch).not.toBeNull();
+            expect(code).toContain('async (_input) =>');
         });
 
-        it('generated async validator includes custom validation code', () => {
-            let code = transformCode(`
+        it('generated async validator includes custom validation code', async () => {
+            let code = await transformCode(`
                 type User = { name: string };
                 validator.build<User>({
                     name: async (value, errors) => {
@@ -90,7 +91,7 @@ describe('Async Validators', () => {
         it('validates fields correctly even with async config', async () => {
             // createValidator strips async prefix due to (_input) => search order,
             // but field validation logic is identical
-            let validate = createValidator(`
+            let validate = await createValidator(`
                 type User = { name: string };
                 validator.build<User>({
                     name: async (value, errors) => {
@@ -113,8 +114,8 @@ describe('Async Validators', () => {
     });
 
     describe('sync function behavior', () => {
-        it('does not return a Promise when no async config', () => {
-            let validate = createValidator(`
+        it('does not return a Promise when no async config', async () => {
+            let validate = await createValidator(`
                 type User = { name: string };
                 validator.build<User>();
             `);

@@ -92,7 +92,7 @@ describe('min Validator', () => {
             let thrown: string[] = [];
 
             expect(() => {
-                validator({} as any, { push: (m) => thrown.push(m) });
+                validator({} as never, { push: (m) => thrown.push(m) });
             }).not.toThrow();
 
             expect(thrown).toEqual(['must be a number, bigint, string, or array']);
@@ -191,7 +191,7 @@ describe('max Validator', () => {
             let thrown: string[] = [];
 
             expect(() => {
-                validator({} as any, { push: (m) => thrown.push(m) });
+                validator({} as never, { push: (m) => thrown.push(m) });
             }).not.toThrow();
 
             expect(thrown).toEqual(['must be a number, bigint, string, or array']);
@@ -317,7 +317,7 @@ describe('range Validator', () => {
             let thrown: string[] = [];
 
             expect(() => {
-                validator({} as any, { push: (m) => thrown.push(m) });
+                validator({} as never, { push: (m) => thrown.push(m) });
             }).not.toThrow();
 
             expect(thrown).toEqual(['must be a number, bigint, string, or array']);

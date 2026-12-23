@@ -4,8 +4,8 @@ import { createValidator, transformCode } from '../utils';
 
 describe('Custom Error Messages', () => {
     describe('generated code', () => {
-        it('includes custom message strings in generated output', () => {
-            let code = transformCode(`
+        it('includes custom message strings in generated output', async () => {
+            let code = await transformCode(`
                 type User = { age: number; name: string };
                 type UserErrors = { age: 'Age must be valid'; name: 'Name is required' };
                 validator.build<User, UserErrors>();
@@ -15,8 +15,8 @@ describe('Custom Error Messages', () => {
             expect(code).toContain('Age must be valid');
         });
 
-        it('does not include custom messages when no error type provided', () => {
-            let code = transformCode(`
+        it('does not include custom messages when no error type provided', async () => {
+            let code = await transformCode(`
                 type User = { age: number; name: string };
                 validator.build<User>();
             `);
@@ -26,8 +26,8 @@ describe('Custom Error Messages', () => {
     });
 
     describe('flat properties', () => {
-        it('uses custom message for invalid string field', () => {
-            let validate = createValidator(`
+        it('uses custom message for invalid string field', async () => {
+            let validate = await createValidator(`
                 type User = { age: number; name: string };
                 type UserErrors = { age: 'Age must be a valid number'; name: 'Name is required' };
                 validator.build<User, UserErrors>();
@@ -41,8 +41,8 @@ describe('Custom Error Messages', () => {
             expect(result.errors![0].path).toBe('name');
         });
 
-        it('uses custom message for invalid number field', () => {
-            let validate = createValidator(`
+        it('uses custom message for invalid number field', async () => {
+            let validate = await createValidator(`
                 type User = { age: number; name: string };
                 type UserErrors = { age: 'Age must be a valid number'; name: 'Name is required' };
                 validator.build<User, UserErrors>();
@@ -56,8 +56,8 @@ describe('Custom Error Messages', () => {
             expect(result.errors![0].path).toBe('age');
         });
 
-        it('passes validation with valid data and custom messages defined', () => {
-            let validate = createValidator(`
+        it('passes validation with valid data and custom messages defined', async () => {
+            let validate = await createValidator(`
                 type User = { age: number; name: string };
                 type UserErrors = { age: 'Age must be a valid number'; name: 'Name is required' };
                 validator.build<User, UserErrors>();
@@ -69,8 +69,8 @@ describe('Custom Error Messages', () => {
             expect(result.errors).toBeUndefined();
         });
 
-        it('reports multiple custom error messages', () => {
-            let validate = createValidator(`
+        it('reports multiple custom error messages', async () => {
+            let validate = await createValidator(`
                 type User = { age: number; name: string };
                 type UserErrors = { age: 'Age must be a valid number'; name: 'Name is required' };
                 validator.build<User, UserErrors>();
@@ -89,8 +89,8 @@ describe('Custom Error Messages', () => {
     });
 
     describe('nested properties', () => {
-        it('uses custom message for nested field', () => {
-            let validate = createValidator(`
+        it('uses custom message for nested field', async () => {
+            let validate = await createValidator(`
                 type Data = { address: { city: string } };
                 type DataErrors = { address: { city: 'City name required' } };
                 validator.build<Data, DataErrors>();
@@ -106,8 +106,8 @@ describe('Custom Error Messages', () => {
     });
 
     describe('boolean field custom messages', () => {
-        it('uses custom message for invalid boolean', () => {
-            let validate = createValidator(`
+        it('uses custom message for invalid boolean', async () => {
+            let validate = await createValidator(`
                 type Settings = { active: boolean; name: string };
                 type SettingsErrors = { active: 'Must be true or false'; name: 'Name required' };
                 validator.build<Settings, SettingsErrors>();
@@ -122,30 +122,30 @@ describe('Custom Error Messages', () => {
 });
 
 describe('Custom messages by schema position', () => {
-    const errors = (source: string, input: unknown): Array<{ message: string; path: string }> => {
-        let built = createValidator(source) as unknown as { validate?: (i: unknown) => unknown },
+    const errors = async (source: string, input: unknown): Promise<Array<{ message: string; path: string }>> => {
+        let built = await createValidator(source) as unknown as { validate?: (i: unknown) => unknown },
             validate = (typeof built === 'function' ? built : built.validate) as (i: unknown) => { errors?: Array<{ message: string; path: string }> };
 
         return validate(input).errors ?? [];
     };
 
-    it('reaches an array element via the ErrorMessages<U>[] first entry', () => {
-        expect(errors("type U = { tags: string[] };\nexport const x = validator.build<U, { tags: ['elem message'] }>();", { tags: [5] }))
+    it('reaches an array element via the ErrorMessages<U>[] first entry', async () => {
+        expect(await errors("type U = { tags: string[] };\nexport const x = validator.build<U, { tags: ['elem message'] }>();", { tags: [5] }))
             .toEqual([{ message: 'elem message', path: 'tags[0]' }]);
     });
 
-    it('reaches a later array element with the same first-entry message', () => {
-        expect(errors("type U = { tags: string[] };\nexport const x = validator.build<U, { tags: ['elem message'] }>();", { tags: ['a', 5] }))
+    it('reaches a later array element with the same first-entry message', async () => {
+        expect(await errors("type U = { tags: string[] };\nexport const x = validator.build<U, { tags: ['elem message'] }>();", { tags: ['a', 5] }))
             .toEqual([{ message: 'elem message', path: 'tags[1]' }]);
     });
 
-    it('resolves tuple messages positionally', () => {
-        expect(errors("type U = { coords: [number, number] };\nexport const x = validator.build<U, { coords: ['x bad', 'y bad'] }>();", { coords: [1, 'z'] }))
+    it('resolves tuple messages positionally', async () => {
+        expect(await errors("type U = { coords: [number, number] };\nexport const x = validator.build<U, { coords: ['x bad', 'y bad'] }>();", { coords: [1, 'z'] }))
             .toEqual([{ message: 'y bad', path: 'coords[1]' }]);
     });
 
-    it('leaves a record value on its default message (an index signature has no positional key)', () => {
-        expect(errors('type U = { scores: Record<string, number> };\nexport const x = validator.build<U>();', { scores: { a: 'x' } }))
+    it('leaves a record value on its default message (an index signature has no positional key)', async () => {
+        expect(await errors('type U = { scores: Record<string, number> };\nexport const x = validator.build<U>();', { scores: { a: 'x' } }))
             .toEqual([{ message: 'must be a number', path: 'scores.a' }]);
     });
 });

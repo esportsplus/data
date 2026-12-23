@@ -3,8 +3,8 @@ import { createValidator } from '../utils';
 
 
 describe('Array Validation', () => {
-    describe('simple arrays', () => {
-        let validate = createValidator(`
+    describe('simple arrays', async () => {
+        let validate = await createValidator(`
             type Data = { items: string[] };
             validator.build<Data>();
         `);
@@ -45,8 +45,8 @@ describe('Array Validation', () => {
         });
     });
 
-    describe('number arrays', () => {
-        let validate = createValidator(`
+    describe('number arrays', async () => {
+        let validate = await createValidator(`
             type Data = { values: number[] };
             validator.build<Data>();
         `);
@@ -65,8 +65,8 @@ describe('Array Validation', () => {
         });
     });
 
-    describe('nested arrays', () => {
-        let validate = createValidator(`
+    describe('nested arrays', async () => {
+        let validate = await createValidator(`
             type Matrix = { grid: number[][] };
             validator.build<Matrix>();
         `);
@@ -84,8 +84,8 @@ describe('Array Validation', () => {
         });
     });
 
-    describe('array of objects', () => {
-        let validate = createValidator(`
+    describe('array of objects', async () => {
+        let validate = await createValidator(`
             type Item = { id: number; name: string };
             type Data = { items: Item[] };
             validator.build<Data>();
@@ -117,8 +117,8 @@ describe('Array Validation', () => {
 
 
 describe('Object Validation', () => {
-    describe('nested objects', () => {
-        let validate = createValidator(`
+    describe('nested objects', async () => {
+        let validate = await createValidator(`
             type Address = {
                 city: string;
                 street: string;
@@ -169,8 +169,8 @@ describe('Object Validation', () => {
         });
     });
 
-    describe('deeply nested objects', () => {
-        let validate = createValidator(`
+    describe('deeply nested objects', async () => {
+        let validate = await createValidator(`
             type Inner = { value: number };
             type Middle = { inner: Inner };
             type Outer = { middle: Middle };
@@ -195,8 +195,8 @@ describe('Object Validation', () => {
         });
     });
 
-    describe('object with optional nested', () => {
-        let validate = createValidator(`
+    describe('object with optional nested', async () => {
+        let validate = await createValidator(`
             type Config = {
                 settings?: { debug: boolean };
                 name: string;
@@ -232,8 +232,8 @@ describe('Object Validation', () => {
 
 
 describe('Tuple Validation', () => {
-    describe('simple tuples', () => {
-        let validate = createValidator(`
+    describe('simple tuples', async () => {
+        let validate = await createValidator(`
             type Point = { coords: [number, number] };
             validator.build<Point>();
         `);
@@ -265,8 +265,8 @@ describe('Tuple Validation', () => {
         });
     });
 
-    describe('mixed type tuples', () => {
-        let validate = createValidator(`
+    describe('mixed type tuples', async () => {
+        let validate = await createValidator(`
             type Entry = { data: [string, number, boolean] };
             validator.build<Entry>();
         `);
@@ -287,8 +287,8 @@ describe('Tuple Validation', () => {
 
 
 describe('Record Validation', () => {
-    describe('string value records', () => {
-        let validate = createValidator(`
+    describe('string value records', async () => {
+        let validate = await createValidator(`
             type Dict = { data: Record<string, string> };
             validator.build<Dict>();
         `);
@@ -329,8 +329,8 @@ describe('Record Validation', () => {
         });
     });
 
-    describe('number value records', () => {
-        let validate = createValidator(`
+    describe('number value records', async () => {
+        let validate = await createValidator(`
             type Scores = { values: Record<string, number> };
             validator.build<Scores>();
         `);
@@ -352,8 +352,8 @@ describe('Record Validation', () => {
         });
     });
 
-    describe('index signature', () => {
-        let validate = createValidator(`
+    describe('index signature', async () => {
+        let validate = await createValidator(`
             type Dict = { data: { [key: string]: boolean } };
             validator.build<Dict>();
         `);
@@ -369,8 +369,8 @@ describe('Record Validation', () => {
 });
 
 
-describe('Nullable Object Extraction (F-CORR-14)', () => {
-    let validate = createValidator(`
+describe('Nullable Object Extraction (F-CORR-14)', async () => {
+    let validate = await createValidator(`
         type Address = { city: string; zip: string };
         type Person = { address: Address | null; name: string };
         validator.build<Person>();
@@ -399,8 +399,8 @@ describe('Nullable Object Extraction (F-CORR-14)', () => {
 
 
 describe('Complex Combined Types', () => {
-    describe('array of records', () => {
-        let validate = createValidator(`
+    describe('array of records', async () => {
+        let validate = await createValidator(`
             type Entry = { id: number; metadata: Record<string, string> };
             type Data = { entries: Entry[] };
             validator.build<Data>();
@@ -418,8 +418,8 @@ describe('Complex Combined Types', () => {
         });
     });
 
-    describe('nested arrays and objects', () => {
-        let validate = createValidator(`
+    describe('nested arrays and objects', async () => {
+        let validate = await createValidator(`
             type Category = {
                 name: string;
                 subcategories: {

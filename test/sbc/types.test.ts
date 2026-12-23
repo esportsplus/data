@@ -28,7 +28,7 @@ class Widget {
 // backstop never fires here; `tsc --noEmit` still checks every line, validating
 // each `@ts-expect-error` (build fails if the constraint ever loosens) and every
 // accepted shape (build fails if a legitimate value is wrongly rejected).
-function _encodableConstraint(): void {
+function _encodableConstraint(): unknown[] {
     let c = codec();
 
     // Rejected value classes — each MUST be a call-site error.
@@ -66,9 +66,7 @@ function _encodableConstraint(): void {
         // @ts-expect-error — Widget carries a method, so it is not Encodable
         _w: Encodable<Widget> = new Widget();
 
-    void _a;
-    void _i;
-    void _w;
+    return [_a, _i, _w];
 }
 
 

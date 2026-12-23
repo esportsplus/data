@@ -36,4 +36,3 @@ const resolvable = (codec: Decoder, schemas: AsyncCache<number, StoredSchema>) =
 
 
 export { resolvable };
-export type { Decoder };
